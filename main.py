@@ -1,0 +1,404 @@
+
+import os
+import sqlite3
+from datetime import datetime
+
+from kivy.app import App
+from kivy.metrics import dp, sp
+from kivy.core.window import Window
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.label import Label
+from kivy.uix.button import Button
+from kivy.uix.textinput import TextInput
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.popup import Popup
+from kivy.graphics import Color, RoundedRectangle
+
+
+# PASTAS DO APLICATIVO
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BANCO = os.path.join(BASE_DIR, "minha_agenda.db")
+PASTA_SONS = os.path.join(BASE_DIR, "sons")
+
+Window.clearcolor = (0.04, 0.07, 0.12, 1)
+
+
+def conectar():
+    conexao = sqlite3.connect(BANCO)
+    cursor = conexao.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS compromissos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            data TEXT,
+            horario TEXT,
+            descricao TEXT,
+            aviso TEXT,
+            avisado INTEGER DEFAULT 0,
+            som TEXT,
+            alarme_ativo INTEGER DEFAULT 1
+        )
+    """)
+
+    cursor.execute("PRAGMA table_info(compromissos)")
+    colunas = [coluna[1] for coluna in cursor.fetchall()]
+
+    if "som" not in colunas:
+        cursor.execute("ALTER TABLE compromissos ADD COLUMN som TEXT")
+
+    if "alarme_ativo" not in colunas:
+        cursor.execute(
+            "ALTER TABLE compromissos ADD COLUMN alarme_ativo INTEGER DEFAULT 1"
+        )
+
+    conexao.commit()
+    return conexao
+
+
+def listar_sons():
+    if not os.path.isdir(PASTA_SONS):
+        return []
+
+    return [
+        arquivo for arquivo in os.listdir(PASTA_SONS)
+        if arquivo.lower().endswith((".mp3", ".wav", ".ogg"))
+    ]
+
+
+class MinhaAgenda(App):
+
+    def build(self):
+        self.title = "Minha Agenda"
+        self.tela = BoxLayout(
+            orientation="vertical",
+            padding=dp(16),
+            spacing=dp(12)
+        )
+
+        self.mostrar_inicio()
+        return self.tela
+
+    def limpar(self):
+        self.tela.clear_widgets()
+
+    def titulo(self, texto, tamanho=24):
+        return Label(
+            text=texto,
+            font_size=sp(tamanho),
+            bold=True,
+            color=(0.95, 0.97, 1, 1),
+            size_hint_y=None,
+            height=dp(55)
+        )
+
+    def botao(self, texto, funcao, cor=(0.10, 0.35, 0.85, 1)):
+        btn = Button(
+            text=texto,
+            font_size=sp(16),
+            bold=True,
+            color=(1, 1, 1, 1),
+            background_normal="",
+            background_color=cor,
+            size_hint_y=None,
+            height=dp(55)
+        )
+        btn.bind(on_release=funcao)
+        return btn
+
+    def campo(self, dica):
+        return TextInput(
+            hint_text=dica,
+            multiline=False,
+            font_size=sp(16),
+            foreground_color=(1, 1, 1, 1),
+            hint_text_color=(0.60, 0.65, 0.72, 1),
+            background_normal="",
+            background_active="",
+            background_color=(0.12, 0.17, 0.24, 1),
+            padding=[dp(12), dp(15)],
+            size_hint_y=None,
+            height=dp(52)
+        )
+
+    def mostrar_inicio(self, *args):
+        self.limpar()
+
+        self.tela.add_widget(self.titulo("MINHA AGENDA", 28))
+
+        subtitulo = Label(
+            text="Organize seus compromissos",
+            color=(0.65, 0.72, 0.82, 1),
+            font_size=sp(14),
+            size_hint_y=None,
+            height=dp(30)
+        )
+        self.tela.add_widget(subtitulo)
+
+        self.tela.add_widget(
+            self.botao("+  NOVO COMPROMISSO", self.mostrar_cadastro)
+        )
+
+        self.tela.add_widget(
+            self.botao("CONSULTAR COMPROMISSOS",
+                       self.mostrar_consulta,
+                       (0.16, 0.22, 0.32, 1))
+        )
+
+        self.tela.add_widget(
+            self.botao("MÚSICAS DO ALARME",
+                       self.mostrar_musicas,
+                       (0.16, 0.22, 0.32, 1))
+        )
+
+        self.tela.add_widget(Label())
+
+        self.tela.add_widget(
+            Label(
+                text="MINHA AGENDA  •  ANDROID",
+                color=(0.40, 0.48, 0.60, 1),
+                font_size=sp(11),
+                size_hint_y=None,
+                height=dp(30)
+            )
+        )
+
+    def mostrar_cadastro(self, *args):
+        self.limpar()
+        self.tela.add_widget(self.titulo("NOVO COMPROMISSO"))
+
+        self.descricao = self.campo("Descrição do compromisso")
+        self.data = self.campo("Data: AAAA-MM-DD")
+        self.horario = self.campo("Horário: HH:MM")
+        self.aviso = self.campo("Aviso: AAAA-MM-DD HH:MM")
+
+        for campo in (
+            self.descricao, self.data,
+            self.horario, self.aviso
+        ):
+            self.tela.add_widget(campo)
+
+        self.som_atual = ""
+        sons = listar_sons()
+
+        if sons:
+            self.som_atual = sons[0]
+            self.tela.add_widget(
+                self.botao(
+                    "SOM: " + self.som_atual,
+                    self.escolher_som,
+                    (0.16, 0.22, 0.32, 1)
+                )
+            )
+        else:
+            self.tela.add_widget(
+                Label(
+                    text="Nenhuma música encontrada na pasta sons",
+                    color=(1, 0.7, 0.4, 1),
+                    size_hint_y=None,
+                    height=dp(40)
+                )
+            )
+
+        self.tela.add_widget(
+            self.botao("SALVAR COMPROMISSO", self.salvar)
+        )
+        self.tela.add_widget(
+            self.botao("VOLTAR", self.mostrar_inicio,
+                       (0.30, 0.34, 0.42, 1))
+        )
+
+    def escolher_som(self, *args):
+        sons = listar_sons()
+
+        if not sons:
+            self.mensagem("Não há músicas na pasta sons.")
+            return
+
+        conteudo = BoxLayout(
+            orientation="vertical",
+            spacing=dp(8),
+            padding=dp(10)
+        )
+
+        popup = Popup(
+            title="Escolher música",
+            content=conteudo,
+            size_hint=(0.9, 0.7)
+        )
+
+        for som in sons:
+            btn = Button(
+                text=som,
+                size_hint_y=None,
+                height=dp(48)
+            )
+
+            def selecionar(instancia, nome=som):
+                self.som_atual = nome
+                popup.dismiss()
+                self.mostrar_cadastro()
+
+            btn.bind(on_release=selecionar)
+            conteudo.add_widget(btn)
+
+        popup.open()
+
+    def salvar(self, *args):
+        descricao = self.descricao.text.strip()
+        data = self.data.text.strip()
+        horario = self.horario.text.strip()
+        aviso = self.aviso.text.strip()
+
+        try:
+            datetime.strptime(data, "%Y-%m-%d")
+            datetime.strptime(horario, "%H:%M")
+            datetime.strptime(aviso, "%Y-%m-%d %H:%M")
+
+            if not descricao:
+                raise ValueError("Informe a descrição.")
+
+            conexao = conectar()
+            cursor = conexao.cursor()
+
+            cursor.execute("""
+                INSERT INTO compromissos
+                (data, horario, descricao, aviso, avisado, som, alarme_ativo)
+                VALUES (?, ?, ?, ?, 0, ?, 1)
+            """, (data, horario, descricao, aviso, self.som_atual))
+
+            conexao.commit()
+            conexao.close()
+
+            self.mensagem("Compromisso salvo com sucesso!")
+            self.mostrar_inicio()
+
+        except ValueError as erro:
+            self.mensagem("Confira os dados.\n" + str(erro))
+        except Exception as erro:
+            self.mensagem("Erro ao salvar:\n" + str(erro))
+
+    def mostrar_consulta(self, *args):
+        self.limpar()
+        self.tela.add_widget(self.titulo("COMPROMISSOS"))
+
+        rolagem = ScrollView()
+        lista = GridLayout(
+            cols=1,
+            spacing=dp(10),
+            size_hint_y=None
+        )
+        lista.bind(minimum_height=lista.setter("height"))
+
+        try:
+            conexao = conectar()
+            cursor = conexao.cursor()
+            cursor.execute("""
+                SELECT id, data, horario, descricao, aviso
+                FROM compromissos
+                ORDER BY data, horario
+            """)
+            registros = cursor.fetchall()
+            conexao.close()
+
+            if not registros:
+                lista.add_widget(Label(
+                    text="Nenhum compromisso cadastrado.",
+                    size_hint_y=None,
+                    height=dp(60),
+                    color=(1, 1, 1, 1)
+                ))
+
+            for registro in registros:
+                identificador, data, horario, descricao, aviso = registro
+
+                texto = (
+                    f"{descricao}\n"
+                    f"Data: {data}  Horário: {horario}\n"
+                    f"Aviso: {aviso}\n"
+                    f"ID: {identificador}"
+                )
+
+                lista.add_widget(Label(
+                    text=texto,
+                    size_hint_y=None,
+                    height=dp(105),
+                    color=(0.90, 0.94, 1, 1),
+                    font_size=sp(14),
+                    halign="left",
+                    valign="middle"
+                ))
+
+                lista.add_widget(
+                    self.botao(
+                        f"EXCLUIR ID {identificador}",
+                        lambda btn, i=identificador: self.excluir(i),
+                        (0.60, 0.16, 0.20, 1)
+                    )
+                )
+
+        except Exception as erro:
+            lista.add_widget(Label(
+                text="Erro: " + str(erro),
+                color=(1, 0.5, 0.5, 1)
+            ))
+
+        rolagem.add_widget(lista)
+        self.tela.add_widget(rolagem)
+
+        self.tela.add_widget(
+            self.botao("VOLTAR", self.mostrar_inicio,
+                       (0.30, 0.34, 0.42, 1))
+        )
+
+    def excluir(self, identificador):
+        conexao = conectar()
+        cursor = conexao.cursor()
+        cursor.execute(
+            "DELETE FROM compromissos WHERE id = ?",
+            (identificador,)
+        )
+        conexao.commit()
+        conexao.close()
+
+        self.mostrar_consulta()
+
+    def mostrar_musicas(self, *args):
+        self.limpar()
+        self.tela.add_widget(self.titulo("MÚSICAS"))
+
+        sons = listar_sons()
+
+        if sons:
+            for som in sons:
+                self.tela.add_widget(
+                    Label(
+                        text="♫  " + som,
+                        color=(0.9, 0.94, 1, 1),
+                        size_hint_y=None,
+                        height=dp(45)
+                    )
+                )
+        else:
+            self.tela.add_widget(
+                Label(
+                    text="Nenhuma música encontrada.",
+                    color=(1, 1, 1, 1)
+                )
+            )
+
+        self.tela.add_widget(
+            self.botao("VOLTAR", self.mostrar_inicio,
+                       (0.30, 0.34, 0.42, 1))
+        )
+
+    def mensagem(self, texto):
+        Popup(
+            title="Minha Agenda",
+            content=Label(text=texto),
+            size_hint=(0.85, 0.35)
+        ).open()
+
+
+if __name__ == "__main__":
+    MinhaAgenda().run()
