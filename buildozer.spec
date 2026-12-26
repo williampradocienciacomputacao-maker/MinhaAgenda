@@ -6,11 +6,14 @@ package.name = minhaagenda
 package.domain = br.com.minhaagenda
 
 source.dir = .
-source.include_exts = py,db,mp3,wav,ogg
+
+
+
+source.include_exts = py,db,mp3,wav,ogg,png,jpg
 
 version = 1.0
 
-requirements = python3,kivy
+requirements = python3,kivy,plyer 
 
 orientation = portrait
 fullscreen = 0
