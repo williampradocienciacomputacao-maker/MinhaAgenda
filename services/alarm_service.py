@@ -16,6 +16,7 @@ NotificationManager = autoclass("android.app.NotificationManager")
 MediaPlayer = autoclass("android.media.MediaPlayer")
 AudioAttributes = autoclass("android.media.AudioAttributes")
 BuildVersion = autoclass("android.os.Build$VERSION")
+PowerManager = autoclass("android.os.PowerManager")
 PythonActivity = autoclass("org.kivy.android.PythonActivity")
 String = autoclass("java.lang.String")
 
@@ -26,6 +27,16 @@ CHANNEL_ID = "minha_agenda_alarm"
 NOTIFICATION_ID = 4242
 player = None
 ultimo_id = None
+wake_lock = None
+
+# Mantem o monitor ativo durante o bloqueio de tela.
+try:
+    power = service.getSystemService(Context.POWER_SERVICE)
+    wake_lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MinhaAgenda:AlarmMonitor")
+    if not wake_lock.isHeld():
+        wake_lock.acquire()
+except Exception as erro:
+    print("Nao foi possivel manter o monitor ativo:", erro)
 
 def abrir_banco():
     return sqlite3.connect(DB, timeout=15)
@@ -62,6 +73,7 @@ def tocar_som(nome):
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(4).setContentType(4).build())
         player.setDataSource(caminho)
         player.setLooping(True)
+        player.setVolume(1.0, 1.0)
         player.prepare()
         player.start()
     except Exception as erro:
@@ -72,6 +84,7 @@ def acao_pendente(acao, identificador, request_code):
     intent = Intent(service, PythonActivity)
     intent.putExtra("alarme_acao", acao)
     intent.putExtra("alarme_id", int(identificador))
+    intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
     flags = PendingIntent.FLAG_UPDATE_CURRENT
     if BuildVersion.SDK_INT >= 23:
         flags |= PendingIntent.FLAG_IMMUTABLE
