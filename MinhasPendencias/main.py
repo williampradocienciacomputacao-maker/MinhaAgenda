@@ -64,6 +64,7 @@ class MinhasPendenciasApp(App):
         self.root_box.add_widget(self.content)
         if self.firebase.role:
             self.show_form()
+            Clock.schedule_once(self._start_sync, 1)
         else:
             self.show_login()
         return self.root_box
@@ -78,7 +79,8 @@ class MinhasPendenciasApp(App):
         self.login_password.password = True
         panel.add_widget(self.login_email)
         panel.add_widget(self.login_password)
-        panel.add_widget(self._button("ENTRAR", self._do_login, GREEN, dp(52)))
+        self.login_button = self._button("ENTRAR", self._do_login, GREEN, dp(52))
+        panel.add_widget(self.login_button)
         panel.add_widget(self._label("A senha é usada somente para autenticar. Não é salva no aplicativo.", dp(42), MUTED, "12sp"))
         self.content.add_widget(panel)
 
@@ -88,17 +90,27 @@ class MinhasPendenciasApp(App):
         if not email or not password:
             self._message("Informe e-mail e senha.")
             return
+        self.login_button.disabled = True
+        self.login_password.text = ""
+        threading.Thread(target=self._login_worker, args=(email, password), daemon=True).start()
+
+    def _login_worker(self, email, password):
         try:
             role = self.firebase.login(email, password)
-            self.login_password.text = ""
-            self.show_form()
-            perfil = "Administrador" if role == "admin" else "Manutentores"
-            self._message("Login realizado. Perfil: " + perfil)
-            self._start_sync()
-        except FirebaseError as exc:
-            self._message("Não foi possível entrar: " + str(exc))
+            Clock.schedule_once(lambda _dt: self._login_finished(role, None), 0)
         except Exception as exc:
-            self._message("Erro inesperado no login: " + str(exc))
+            message = str(exc)
+            Clock.schedule_once(lambda _dt, msg=message: self._login_finished(None, msg), 0)
+
+    def _login_finished(self, role, error):
+        self.login_button.disabled = False
+        if error:
+            self._message("Não foi possível entrar: " + error)
+            return
+        self.show_form()
+        perfil = "Administrador" if role == "admin" else "Manutentores"
+        self._message("Login realizado. Perfil: " + perfil)
+        self._start_sync()
 
     def _start_sync(self, *_):
         if not self.firebase.role or getattr(self, "_sync_running", False):
