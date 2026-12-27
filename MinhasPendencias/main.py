@@ -3,6 +3,8 @@ from datetime import datetime
 import os
 import sqlite3
 import csv
+import zipfile
+from xml.sax.saxutils import escape
 from urllib.parse import quote
 
 from kivy.app import App
@@ -230,7 +232,7 @@ class MinhasPendenciasApp(App):
         for field in (self.report_machine, self.report_start, self.report_end, self.report_maint): form.add_widget(field)
         form.add_widget(self._button("EXPORTAR TODOS: PDF + EXCEL + CSV", self.export_all_reports, GREEN, dp(52)))
         form.add_widget(self._button("Exportar PDF", lambda *_: self.export_report("pdf"), RED))
-        form.add_widget(self._button("Exportar Excel", lambda *_: self.export_report("xls"), RED))
+        form.add_widget(self._button("Exportar Excel", lambda *_: self.export_report("xlsx"), RED))
         form.add_widget(self._button("Exportar CSV", lambda *_: self.export_report("csv"), RED))
         scroll.add_widget(form)
         self.content.add_widget(scroll)
@@ -283,17 +285,28 @@ class MinhasPendenciasApp(App):
             for t in rows: writer.writerow(self._report_values(t))
 
     def _write_excel(self, path, rows):
-        import html
-        with open(path, "w", encoding="utf-8-sig") as f:
-            f.write("<html><meta charset=utf-8><table border=1><tr>")
-            for h in self._report_headers(): f.write("<th>" + html.escape(h) + "</th>")
-            f.write("</tr>")
-            for t in rows:
-                f.write("<tr>")
-                for v in self._report_values(t): f.write("<td>" + html.escape(str(v or "")) + "</td>")
-                f.write("</tr>")
-            f.write("</table></html>")
-
+        def column_name(number):
+            result = ""
+            while number:
+                number, remainder = divmod(number - 1, 26)
+                result = chr(65 + remainder) + result
+            return result
+        table = [self._report_headers()] + [self._report_values(t) for t in rows]
+        xml_rows = []
+        for row_number, values in enumerate(table, 1):
+            cells = []
+            for col_number, value in enumerate(values, 1):
+                ref = column_name(col_number) + str(row_number)
+                safe = escape(str(value if value is not None else ""))
+                cells.append("<c r=\"%s\" t=\"inlineStr\"><is><t xml:space=\"preserve\">%s</t></is></c>" % (ref, safe))
+            xml_rows.append("<row r=\"%d\">%s</row>" % (row_number, "".join(cells)))
+        sheet = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>%s</sheetData></worksheet>" % "".join(xml_rows)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as book:
+            book.writestr("[Content_Types].xml", "<?xml version=\"1.0\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>")
+            book.writestr("_rels/.rels", "<?xml version=\"1.0\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
+            book.writestr("xl/workbook.xml", "<?xml version=\"1.0\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Manutencao\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>")
+            book.writestr("xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")
+            book.writestr("xl/worksheets/sheet1.xml", sheet)
     def _write_pdf(self, path, rows):
         lines = ["RELATORIO DE MANUTENCAO", "Gerado em " + datetime.now().strftime("%d/%m/%Y %H:%M"), ""]
         for t in rows:
@@ -314,11 +327,11 @@ class MinhasPendenciasApp(App):
         if rows is None: rows = self._report_rows()
         if rows is None: return
         folder = self._report_folder(); stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        ext = "xls" if kind == "xls" else kind
+        ext = "xlsx" if kind == "xlsx" else kind
         path = os.path.join(folder, "Relatorio_" + stamp + "." + ext)
         try:
             if kind == "pdf": self._write_pdf(path, rows)
-            elif kind == "xls": self._write_excel(path, rows)
+            elif kind == "xlsx": self._write_excel(path, rows)
             else: self._write_csv(path, rows)
             self._message("Relatorio criado em:\n" + path)
         except Exception as exc: self._message("Erro ao gerar: " + str(exc))
@@ -329,7 +342,7 @@ class MinhasPendenciasApp(App):
         folder = self._report_folder(); stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         try:
             self._write_pdf(os.path.join(folder,"Relatorio_"+stamp+".pdf"), rows)
-            self._write_excel(os.path.join(folder,"Relatorio_"+stamp+".xls"), rows)
+            self._write_excel(os.path.join(folder,"Relatorio_"+stamp+".xlsx"), rows)
             self._write_csv(os.path.join(folder,"Relatorio_"+stamp+".csv"), rows)
             self._message("PDF, Excel e CSV gerados. Pasta:\n" + folder)
         except Exception as exc: self._message("Erro ao gerar: " + str(exc))
