@@ -21,7 +21,7 @@ android.archs = arm64-v8a
 android.build_tools_version = 35.0.0
 android.accept_sdk_license = True
 
-android.permissions = INTERNET,POST_NOTIFICATIONS,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MEDIA_PLAYBACK
+android.permissions = INTERNET,POST_NOTIFICATIONS,WAKE_LOCK,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MEDIA_PLAYBACK,USE_FULL_SCREEN_INTENT
 
 services = AlarmService:services/alarm_service.py:foreground:sticky:foregroundServiceType=mediaPlayback
 
