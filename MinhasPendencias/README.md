@@ -15,7 +15,7 @@ Aplicativo Android independente, em pasta própria, sem alterar o código da Min
 
 ## Relatórios
 - Filtros opcionais por máquina, período e matrícula/nome do manutentor.
-- Exportação de todos os registros em PDF, planilha compatível com Excel (.xls) e CSV.
+- Exportação de todos os registros em PDF, planilha Excel (.xlsx) e CSV.
 - Os relatórios incluem status, máquina, atividade, datas e horários, até três manutentores, peças utilizadas e pendências.
 - No Android, os arquivos são gravados na pasta Documents/MinhasPendencias_Relatorios do armazenamento externo específico do aplicativo. Em outros ambientes, são gravados na pasta Documents dentro dos dados do aplicativo.
 
