@@ -47,8 +47,9 @@ class MinhasPendenciasApp(App):
         header.add_widget(Label(text="[b]MINHAS PENDÊNCIAS[/b]", markup=True,
                                 color=(1, 1, 1, 1), font_size="22sp",
                                 halign="left", valign="middle"))
-        header.add_widget(Label(text="Manutenção UOM Denso", color=(1, 1, 1, .95),
-                                font_size="14sp", halign="left", valign="middle"))
+        header.add_widget(Label(text="Manutenção UOM Denso | Segurança em Primeiro lugar",
+                                color=(1, 1, 1, .95), font_size="13sp",
+                                halign="left", valign="middle"))
         self.root_box.add_widget(header)
 
         self.content = BoxLayout(orientation="vertical", spacing=dp(8))
@@ -76,6 +77,17 @@ class MinhasPendenciasApp(App):
                     completed_at TEXT DEFAULT ''
                 )
             """)
+            columns = {r[1] for r in con.execute("PRAGMA table_info(tasks)").fetchall()}
+            additions = {
+                "start_date": "TEXT DEFAULT ''", "start_time": "TEXT DEFAULT ''",
+                "maint1_id": "TEXT DEFAULT ''", "maint1_name": "TEXT DEFAULT ''",
+                "maint2_id": "TEXT DEFAULT ''", "maint2_name": "TEXT DEFAULT ''",
+                "maint3_id": "TEXT DEFAULT ''", "maint3_name": "TEXT DEFAULT ''",
+                "parts": "TEXT DEFAULT ''"
+            }
+            for name, definition in additions.items():
+                if name not in columns:
+                    con.execute("ALTER TABLE tasks ADD COLUMN %s %s" % (name, definition))
 
     def _label(self, value, size=dp(24), color=TEXT, font="15sp", bold=False):
         return Label(text=value, size_hint_y=None, height=size, color=color,
@@ -99,10 +111,11 @@ class MinhasPendenciasApp(App):
         return field
 
     def _nav(self):
-        bar = GridLayout(cols=3, spacing=dp(6), size_hint_y=None, height=dp(46))
+        bar = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(96))
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN))
+        bar.add_widget(self._button("Exportar relatórios", self.export_dialog, (0.20, 0.35, 0.55)))
         return bar
 
     def _prepare_content(self):
