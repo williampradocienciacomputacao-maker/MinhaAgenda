@@ -2,6 +2,8 @@
 from datetime import datetime
 import os
 import sqlite3
+import threading
+import uuid
 import csv
 import zipfile
 from xml.sax.saxutils import escape
@@ -19,6 +21,7 @@ from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.utils import get_color_from_hex
+from kivy.clock import Clock
 
 RED = get_color_from_hex("#B71C1C")
 DARK_RED = get_color_from_hex("#8E0000")
@@ -91,10 +94,76 @@ class MinhasPendenciasApp(App):
             self.show_form()
             perfil = "Administrador" if role == "admin" else "Manutentores"
             self._message("Login realizado. Perfil: " + perfil)
+            self._start_sync()
         except FirebaseError as exc:
             self._message("Não foi possível entrar: " + str(exc))
         except Exception as exc:
             self._message("Erro inesperado no login: " + str(exc))
+
+    def _start_sync(self, *_):
+        if not self.firebase.role or getattr(self, "_sync_running", False):
+            return
+        self._sync_running = True
+        threading.Thread(target=self._sync_worker, daemon=True).start()
+
+    def _sync_worker(self):
+        try:
+            uploaded = 0
+            with self._connect() as con:
+                pending = con.execute("SELECT * FROM tasks WHERE sync_state='pending' ORDER BY id").fetchall()
+            for row in pending:
+                task = dict(row)
+                self.firebase.upload_task(task)
+                with self._connect() as con:
+                    con.execute("UPDATE tasks SET sync_state='synced' WHERE cloud_id=? AND sync_state='pending'",
+                                (task["cloud_id"],))
+                uploaded += 1
+            downloaded = 0
+            for remote in self.firebase.download_tasks():
+                cloud_id = remote.get("cloud_id", "")
+                if not cloud_id:
+                    continue
+                with self._connect() as con:
+                    local = con.execute("SELECT id, sync_state FROM tasks WHERE cloud_id=?", (cloud_id,)).fetchone()
+                    if local and local["sync_state"] == "pending":
+                        continue
+                    values = {
+                        "machine": remote.get("machine", ""), "task_date": remote.get("task_date", ""),
+                        "task_time": remote.get("task_time", ""), "activity": remote.get("activity", ""),
+                        "status": remote.get("status", "aberta"), "pending": remote.get("pending", ""),
+                        "created_at": remote.get("created_at", ""), "completed_at": remote.get("completed_at", ""),
+                        "start_date": remote.get("start_date", ""), "start_time": remote.get("start_time", ""),
+                        "maint1_id": remote.get("maint1_id", ""), "maint1_name": remote.get("maint1_name", ""),
+                        "maint2_id": remote.get("maint2_id", ""), "maint2_name": remote.get("maint2_name", ""),
+                        "maint3_id": remote.get("maint3_id", ""), "maint3_name": remote.get("maint3_name", ""),
+                        "parts": remote.get("parts", ""), "cloud_id": cloud_id, "sync_state": "synced",
+                        "updated_at": remote.get("updated_at", "")
+                    }
+                    if local:
+                        assignments = ", ".join(key + "=?" for key in values)
+                        con.execute("UPDATE tasks SET " + assignments + " WHERE cloud_id=?",
+                                    list(values.values()) + [cloud_id])
+                    else:
+                        keys = list(values.keys())
+                        con.execute("INSERT INTO tasks (" + ",".join(keys) + ") VALUES (" +
+                                    ",".join(["?"] * len(keys)) + ")", [values[key] for key in keys])
+                    downloaded += 1
+            Clock.schedule_once(lambda _dt: self._sync_finished(uploaded, downloaded, None), 0)
+        except Exception as exc:
+            message = str(exc)
+            Clock.schedule_once(lambda _dt, msg=message: self._sync_finished(0, 0, msg), 0)
+
+    def _sync_finished(self, uploaded, downloaded, error):
+        self._sync_running = False
+        if error:
+            self._message("Falha na sincronização. Os dados locais foram mantidos. " + error)
+            return
+        self._message("Sincronização concluída. Enviadas: %d | Recebidas/atualizadas: %d" %
+                      (uploaded, downloaded))
+        if self.current_view == "abertas":
+            self.show_list("abertas")
+        elif self.current_view == "concluidas":
+            self.show_list("concluidas")
 
     def _connect(self):
         conn = sqlite3.connect(self.db_path)
@@ -122,11 +191,18 @@ class MinhasPendenciasApp(App):
                 "maint1_id": "TEXT DEFAULT ''", "maint1_name": "TEXT DEFAULT ''",
                 "maint2_id": "TEXT DEFAULT ''", "maint2_name": "TEXT DEFAULT ''",
                 "maint3_id": "TEXT DEFAULT ''", "maint3_name": "TEXT DEFAULT ''",
-                "parts": "TEXT DEFAULT ''"
+                "parts": "TEXT DEFAULT ''",
+                "cloud_id": "TEXT DEFAULT ''",
+                "sync_state": "TEXT DEFAULT 'pending'",
+                "updated_at": "TEXT DEFAULT ''"
             }
             for name, definition in additions.items():
                 if name not in columns:
                     con.execute("ALTER TABLE tasks ADD COLUMN %s %s" % (name, definition))
+            legacy = con.execute("SELECT id FROM tasks WHERE cloud_id IS NULL OR cloud_id=''").fetchall()
+            for item in legacy:
+                con.execute("UPDATE tasks SET cloud_id=?, sync_state='pending', updated_at=? WHERE id=?",
+                            (str(uuid.uuid4()), datetime.utcnow().isoformat() + "Z", item["id"]))
 
     def _label(self, value, size=dp(24), color=TEXT, font="15sp", bold=False):
         return Label(text=value, size_hint_y=None, height=size, color=color,
@@ -150,13 +226,14 @@ class MinhasPendenciasApp(App):
         return field
 
     def _nav(self):
-        bar = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(144))
+        bar = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(168))
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN))
         bar.add_widget(self._button("Relatórios", lambda *_: self.show_reports(), DARK_RED))
         perfil = "Administrador" if self.firebase.role == "admin" else "Manutentores"
         bar.add_widget(self._button("Conta: " + perfil, lambda *_: self._account_menu(), MUTED))
+        bar.add_widget(self._button("Sincronizar nuvem", self._start_sync, GREEN))
         bar.add_widget(self._button("Sair", lambda *_: self._logout(), DARK_RED))
         return bar
 
@@ -213,11 +290,13 @@ class MinhasPendenciasApp(App):
             return
         with self._connect() as con:
             con.execute("""INSERT INTO tasks
-                (machine, task_date, task_time, activity, created_at)
-                VALUES (?, ?, ?, ?, ?)""",
-                (machine, date, time, activity, datetime.now().strftime("%d/%m/%Y %H:%M:%S")))
+                (machine, task_date, task_time, activity, created_at, cloud_id, sync_state, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                (machine, date, time, activity, datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+                 str(uuid.uuid4()), datetime.utcnow().isoformat() + "Z"))
         self._message("Atividade cadastrada com sucesso.")
         self.show_list("abertas")
+        self._start_sync()
 
     def show_list(self, view):
         if not self.firebase.role:
@@ -484,13 +563,14 @@ class MinhasPendenciasApp(App):
             with self._connect() as con:
                 con.execute("""UPDATE tasks SET status='concluida', pending=?, completed_at=?,
                     start_date=?, start_time=?, maint1_id=?, maint1_name=?, maint2_id=?,
-                    maint2_name=?, maint3_id=?, maint3_name=?, parts=? WHERE id=?""",
+                    maint2_name=?, maint3_id=?, maint3_name=?, parts=?, sync_state='pending', updated_at=? WHERE id=?""",
                     (pending.text.strip(), finished, sd, st, members[0][0], members[0][1],
                      members[1][0], members[1][1], members[2][0], members[2][1],
-                     parts.text.strip(), task_id))
+                     parts.text.strip(), datetime.utcnow().isoformat() + "Z", task_id))
                 updated = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
                 task_data = dict(updated)
             popup.dismiss(); self.show_list("concluidas")
+            self._start_sync()
             if pending.text.strip() and send_now["value"]: self.send_email(task_data)
         actions.add_widget(self._button("CONFIRMAR FECHAMENTO", confirm, GREEN, dp(44)))
         box.add_widget(actions); popup.open()
