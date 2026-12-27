@@ -2,6 +2,7 @@
 from datetime import datetime
 import os
 import sqlite3
+import csv
 from urllib.parse import quote
 
 from kivy.app import App
@@ -115,6 +116,7 @@ class MinhasPendenciasApp(App):
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN))
+        bar.add_widget(self._button("Relatórios", lambda *_: self.show_reports(), DARK_RED))
         return bar
 
     def _prepare_content(self):
@@ -215,6 +217,122 @@ class MinhasPendenciasApp(App):
         scroll.add_widget(items)
         self.content.add_widget(scroll)
 
+    def show_reports(self):
+        self._prepare_content()
+        self.content.add_widget(self._label("RELATORIOS", dp(34), RED, "18sp", True))
+        scroll = ScrollView()
+        form = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(5), size_hint_y=None)
+        form.bind(minimum_height=form.setter("height"))
+        self.report_machine = self._field("Maquina (opcional)")
+        self.report_start = self._field("Data inicial DD/MM/AAAA")
+        self.report_end = self._field("Data final DD/MM/AAAA")
+        self.report_maint = self._field("Matricula ou nome do manutentor")
+        for field in (self.report_machine, self.report_start, self.report_end, self.report_maint): form.add_widget(field)
+        form.add_widget(self._button("EXPORTAR TODOS: PDF + EXCEL + CSV", self.export_all_reports, GREEN, dp(52)))
+        form.add_widget(self._button("Exportar PDF", lambda *_: self.export_report("pdf"), RED))
+        form.add_widget(self._button("Exportar Excel", lambda *_: self.export_report("xls"), RED))
+        form.add_widget(self._button("Exportar CSV", lambda *_: self.export_report("csv"), RED))
+        scroll.add_widget(form)
+        self.content.add_widget(scroll)
+
+    def _report_rows(self):
+        start, end = self.report_start.text.strip(), self.report_end.text.strip()
+        for value in (start, end):
+            if value:
+                try: datetime.strptime(value, "%d/%m/%Y")
+                except ValueError:
+                    self._message("Use DD/MM/AAAA nos filtros.")
+                    return None
+        with self._connect() as con: rows = con.execute("SELECT * FROM tasks ORDER BY id DESC").fetchall()
+        result = []
+        for row in rows:
+            t = dict(row)
+            if self.report_machine.text.strip().casefold() not in t["machine"].casefold(): continue
+            date_text = t.get("start_date") or t["task_date"]
+            try: d = datetime.strptime(date_text, "%d/%m/%Y")
+            except Exception: d = None
+            if start and (not d or d < datetime.strptime(start, "%d/%m/%Y")): continue
+            if end and (not d or d > datetime.strptime(end, "%d/%m/%Y")): continue
+            if self.report_maint.text.strip():
+                team = " ".join((t.get("maint%d_id" % n) or "") + " " + (t.get("maint%d_name" % n) or "") for n in (1,2,3))
+                if self.report_maint.text.strip().casefold() not in team.casefold(): continue
+            result.append(t)
+        if not result: self._message("Nenhum registro encontrado."); return None
+        return result
+
+    def _report_headers(self):
+        return ["ID","Status","Maquina","Data programada","Hora programada","Atividade","Data inicio","Hora inicio","Termino","Matricula 1","Manutentor 1","Matricula 2","Manutentor 2","Matricula 3","Manutentor 3","Pecas","Pendencias"]
+
+    def _report_values(self, t):
+        return [t.get("id",""),t.get("status",""),t.get("machine",""),t.get("task_date",""),t.get("task_time",""),t.get("activity",""),t.get("start_date",""),t.get("start_time",""),t.get("completed_at",""),t.get("maint1_id",""),t.get("maint1_name",""),t.get("maint2_id",""),t.get("maint2_name",""),t.get("maint3_id",""),t.get("maint3_name",""),t.get("parts",""),t.get("pending","")]
+
+    def _report_folder(self):
+        try:
+            from jnius import autoclass
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            base = activity.getExternalFilesDir("Documents").getAbsolutePath()
+        except Exception: base = os.path.join(self.user_data_dir, "Documents")
+        folder = os.path.join(base, "MinhasPendencias_Relatorios")
+        os.makedirs(folder, exist_ok=True)
+        return folder
+
+    def _write_csv(self, path, rows):
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f, delimiter=";")
+            writer.writerow(self._report_headers())
+            for t in rows: writer.writerow(self._report_values(t))
+
+    def _write_excel(self, path, rows):
+        import html
+        with open(path, "w", encoding="utf-8-sig") as f:
+            f.write("<html><meta charset=utf-8><table border=1><tr>")
+            for h in self._report_headers(): f.write("<th>" + html.escape(h) + "</th>")
+            f.write("</tr>")
+            for t in rows:
+                f.write("<tr>")
+                for v in self._report_values(t): f.write("<td>" + html.escape(str(v or "")) + "</td>")
+                f.write("</tr>")
+            f.write("</table></html>")
+
+    def _write_pdf(self, path, rows):
+        lines = ["RELATORIO DE MANUTENCAO", "Gerado em " + datetime.now().strftime("%d/%m/%Y %H:%M"), ""]
+        for t in rows:
+            v = self._report_values(t)
+            lines.extend(["ID %s | %s | Maquina %s" % (v[0],v[1],v[2]), "Atividade: " + str(v[5]), "Inicio: %s %s | Termino: %s" % (v[6],v[7],v[8]), "Equipe: " + str(v[9]) + " " + str(v[10]) + " / " + str(v[11]) + " " + str(v[12]) + " / " + str(v[13]) + " " + str(v[14]), "Pecas: " + str(v[15]), "Pendencias: " + str(v[16]), ""])
+        lines = [x[:100] for x in lines]
+        commands = "BT /F1 9 Tf 40 800 Td 12 TL " + " ".join("(" + x.replace("(","[").replace(")","]") + ") Tj T* " for x in lines) + "ET"
+        data = commands.encode("latin-1", "replace")
+        objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>", b"<< /Length %d >> stream\n" % len(data) + data + b"\nendstream"]
+        out = bytearray(b"%PDF-1.4\n"); offsets = [0]
+        for i,obj in enumerate(objects,1): offsets.append(len(out)); out.extend(("%d 0 obj\n" % i).encode("ascii")); out.extend(obj); out.extend(b"\nendobj\n")
+        xref = len(out); out.extend(("xref\n0 6\n0000000000 65535 f \n" ).encode("ascii"))
+        for off in offsets[1:]: out.extend(("%010d 00000 n \n" % off).encode("ascii"))
+        out.extend(("trailer << /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % xref).encode("ascii"))
+        with open(path,"wb") as f: f.write(out)
+
+    def export_report(self, kind, rows=None):
+        if rows is None: rows = self._report_rows()
+        if rows is None: return
+        folder = self._report_folder(); stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        ext = "xls" if kind == "xls" else kind
+        path = os.path.join(folder, "Relatorio_" + stamp + "." + ext)
+        try:
+            if kind == "pdf": self._write_pdf(path, rows)
+            elif kind == "xls": self._write_excel(path, rows)
+            else: self._write_csv(path, rows)
+            self._message("Relatorio criado em:\n" + path)
+        except Exception as exc: self._message("Erro ao gerar: " + str(exc))
+
+    def export_all_reports(self, *_):
+        rows = self._report_rows()
+        if rows is None: return
+        folder = self._report_folder(); stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        try:
+            self._write_pdf(os.path.join(folder,"Relatorio_"+stamp+".pdf"), rows)
+            self._write_excel(os.path.join(folder,"Relatorio_"+stamp+".xls"), rows)
+            self._write_csv(os.path.join(folder,"Relatorio_"+stamp+".csv"), rows)
+            self._message("PDF, Excel e CSV gerados. Pasta:\n" + folder)
+        except Exception as exc: self._message("Erro ao gerar: " + str(exc))
     def complete_dialog(self, task_id):
         with self._connect() as con:
             task = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
