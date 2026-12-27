@@ -3,6 +3,7 @@ import os
 import shutil
 import sqlite3
 import calendar
+import ast
 from datetime import datetime, timedelta
 
 from kivy.app import App
@@ -274,25 +275,18 @@ class MinhaAgenda(App):
         return True
 
     def minimizar_aplicativo(self, *args):
+        """Restaura a janela ao tamanho reduzido."""
         try:
-            from kivy.utils import platform
-            if platform == "android":
-                from jnius import autoclass
-                atividade = autoclass("org.kivy.android.PythonActivity").mActivity
-                atividade.moveTaskToBack(True)
-                return
+            Window.restore()
+            Window.size = (dp(420), dp(760))
         except Exception as erro:
-            print("Não foi possível minimizar pelo Android:", erro)
-        try:
-            Window.minimize()
-        except Exception as erro:
-            print("Não foi possível minimizar a janela:", erro)
+            print("Não foi possível restaurar o tamanho da janela:", erro)
 
     def limpar(self):
         self.tela.clear_widgets()
         # Este controle permanece disponível em todas as telas do aplicativo.
         self.tela.add_widget(self.botao(
-            "⌄  MINIMIZAR",
+            "↙  REDUZIR TELA",
             self.minimizar_aplicativo,
             (0.22, 0.28, 0.38, 1)
         ))
@@ -386,6 +380,10 @@ class MinhaAgenda(App):
             self.botao("MÚSICAS DO ALARME",
                        self.mostrar_musicas,
                        (0.16, 0.22, 0.32, 1))
+        )
+        self.tela.add_widget(
+            self.botao("CALCULADORA", self.mostrar_calculadora,
+                       (0.12, 0.38, 0.48, 1))
         )
 
         self.tela.add_widget(Label())
@@ -518,11 +516,23 @@ class MinhaAgenda(App):
         self.tela.add_widget(self.titulo("NOVO COMPROMISSO"))
 
         self.descricao = self.campo("Descrição do compromisso")
-        self.data = self.campo("Data: DD/MM/AAAA")
-        self.horario = self.campo("Horário: HH:MM")
+        self.data = self.campo("Data da atividade: DD/MM/AAAA")
+        self.horario = self.campo("Horário da atividade: HH:MM")
         self.aviso = self.campo("Aviso: DD/MM/AAAA HH:MM")
         for campo in (self.descricao, self.data, self.horario, self.aviso):
             self.tela.add_widget(campo)
+        agora = datetime.now()
+        self.data.text = agora.strftime("%d/%m/%Y")
+        self.horario.text = agora.strftime("%H:%M")
+        self.aviso.text = agora.strftime("%d/%m/%Y %H:%M")
+        self.tela.add_widget(self.botao(
+            "CALENDÁRIO: DATA E HORA DA ATIVIDADE",
+            lambda btn: self.abrir_calendario("atividade"),
+            (0.16, 0.32, 0.52, 1)))
+        self.tela.add_widget(self.botao(
+            "CALENDÁRIO: DATA E HORA DO AVISO",
+            lambda btn: self.abrir_calendario("aviso"),
+            (0.16, 0.32, 0.52, 1)))
         self.repeticao_atual = "nenhuma"
         self.intervalo_repeticao = self.campo("Intervalo em dias (somente personalizado)")
         self.tela.add_widget(self.botao("REPETIÇÃO: NÃO REPETIR", self.escolher_repeticao, (0.16, 0.22, 0.32, 1)))
@@ -557,6 +567,134 @@ class MinhaAgenda(App):
                        (0.30, 0.34, 0.42, 1))
         )
 
+
+    def abrir_calendario(self, tipo):
+        agora = datetime.now()
+        try:
+            if tipo == "atividade":
+                inicial = datetime.strptime(self.data.text.strip() + " " + self.horario.text.strip(), "%d/%m/%Y %H:%M")
+            else:
+                inicial = datetime.strptime(self.aviso.text.strip(), "%d/%m/%Y %H:%M")
+        except ValueError:
+            inicial = agora
+        estado = {"ano": inicial.year, "mes": inicial.month, "dia": inicial.day}
+        conteudo = BoxLayout(orientation="vertical", spacing=dp(6), padding=dp(8))
+        topo = BoxLayout(size_hint_y=None, height=dp(45), spacing=dp(5))
+        titulo_mes = Label(color=(1, 1, 1, 1), bold=True)
+        grade = GridLayout(cols=7, spacing=dp(3))
+        horario = self.campo("Hora (HH:MM)")
+        horario.text = inicial.strftime("%H:%M")
+
+        def selecionar_dia(dia):
+            estado["dia"] = dia
+            desenhar()
+
+        def desenhar(*args):
+            grade.clear_widgets()
+            titulo_mes.text = "{} {}".format(calendar.month_name[estado["mes"]], estado["ano"])
+            for nome in ("D", "S", "T", "Q", "Q", "S", "S"):
+                grade.add_widget(Label(text=nome, color=(0.65, 0.78, 1, 1)))
+            for semana in calendar.Calendar(firstweekday=6).monthdayscalendar(estado["ano"], estado["mes"]):
+                for dia in semana:
+                    if dia == 0:
+                        grade.add_widget(Label(text=""))
+                    else:
+                        cor = (0.12, 0.42, 0.78, 1) if dia == estado["dia"] else (0.16, 0.22, 0.32, 1)
+                        b = Button(text=str(dia), background_normal="", background_color=cor)
+                        b.bind(on_release=lambda inst, d=dia: selecionar_dia(d))
+                        grade.add_widget(b)
+
+        def mudar_mes(delta):
+            mes = estado["mes"] + delta
+            ano = estado["ano"]
+            if mes < 1:
+                mes, ano = 12, ano - 1
+            elif mes > 12:
+                mes, ano = 1, ano + 1
+            estado["mes"], estado["ano"] = mes, ano
+            estado["dia"] = min(estado["dia"], calendar.monthrange(ano, mes)[1])
+            desenhar()
+
+        anterior = Button(text="‹", size_hint_x=None, width=dp(48))
+        proximo = Button(text="›", size_hint_x=None, width=dp(48))
+        anterior.bind(on_release=lambda *a: mudar_mes(-1))
+        proximo.bind(on_release=lambda *a: mudar_mes(1))
+        topo.add_widget(anterior)
+        topo.add_widget(titulo_mes)
+        topo.add_widget(proximo)
+        conteudo.add_widget(topo)
+        conteudo.add_widget(grade)
+        conteudo.add_widget(horario)
+        popup = Popup(title="Data e hora da atividade" if tipo == "atividade" else "Data e hora do aviso", content=conteudo, size_hint=(0.94, 0.82))
+        botoes = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(6))
+
+        def confirmar(*args):
+            try:
+                hora = datetime.strptime(horario.text.strip(), "%H:%M").strftime("%H:%M")
+                data = datetime(estado["ano"], estado["mes"], estado["dia"]).strftime("%d/%m/%Y")
+                if tipo == "atividade":
+                    self.data.text = data
+                    self.horario.text = hora
+                else:
+                    self.aviso.text = data + " " + hora
+                popup.dismiss()
+            except ValueError:
+                self.mensagem("Informe um horário válido no formato HH:MM.")
+
+        cancelar = Button(text="CANCELAR")
+        ok = Button(text="CONFIRMAR", background_normal="", background_color=(0.10, 0.45, 0.28, 1))
+        cancelar.bind(on_release=popup.dismiss)
+        ok.bind(on_release=confirmar)
+        botoes.add_widget(cancelar)
+        botoes.add_widget(ok)
+        conteudo.add_widget(botoes)
+        desenhar()
+        popup.open()
+
+    def mostrar_calculadora(self, *args):
+        conteudo = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(10))
+        expressao = self.campo("Ex.: (125 + 35) / 4")
+        resultado = Label(text="Resultado: ", color=(1, 1, 1, 1), size_hint_y=None, height=dp(45))
+        conteudo.add_widget(expressao)
+        conteudo.add_widget(resultado)
+        grade = GridLayout(cols=4, spacing=dp(5))
+        teclas = ["7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-", "0", ".", "(", ")", "C", "⌫", "+", "="]
+        popup = Popup(title="Calculadora", content=conteudo, size_hint=(0.92, 0.72))
+
+        def calcular(*args):
+            try:
+                arvore = ast.parse(expressao.text, mode="eval")
+                permitidos = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.UAdd, ast.USub)
+                if any(not isinstance(no, permitidos) for no in ast.walk(arvore)):
+                    raise ValueError()
+                valor = eval(compile(arvore, "<calculadora>", "eval"), {"__builtins__": {}}, {})
+                if not isinstance(valor, (int, float)) or abs(valor) > 1e100:
+                    raise ValueError()
+                resultado.text = "Resultado: " + str(valor)
+                expressao.text = str(valor)
+            except Exception:
+                resultado.text = "Confira a expressão."
+
+        def tecla(valor):
+            if valor == "=":
+                calcular()
+            elif valor == "C":
+                expressao.text = ""
+                resultado.text = "Resultado: "
+            elif valor == "⌫":
+                expressao.text = expressao.text[:-1]
+            else:
+                expressao.text += valor
+
+        for valor in teclas:
+            b = Button(text=valor, size_hint_y=None, height=dp(48))
+            b.bind(on_release=lambda inst, v=valor: tecla(v))
+            grade.add_widget(b)
+        conteudo.add_widget(grade)
+        fechar = Button(text="FECHAR", size_hint_y=None, height=dp(46))
+        fechar.bind(on_release=popup.dismiss)
+        conteudo.add_widget(fechar)
+        popup.open()
 
     def escolher_repeticao(self, *args):
         opcoes = [("Não repetir", "nenhuma"), ("Diariamente", "diaria"),
