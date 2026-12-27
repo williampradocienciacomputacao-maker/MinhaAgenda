@@ -1,0 +1,139 @@
+import os
+import sqlite3
+import time
+from datetime import datetime, timedelta
+
+from jnius import autoclass
+
+PythonService = autoclass("org.kivy.android.PythonService")
+service = PythonService.mService
+Context = autoclass("android.content.Context")
+Intent = autoclass("android.content.Intent")
+PendingIntent = autoclass("android.app.PendingIntent")
+Notification = autoclass("android.app.Notification")
+NotificationChannel = autoclass("android.app.NotificationChannel")
+NotificationManager = autoclass("android.app.NotificationManager")
+MediaPlayer = autoclass("android.media.MediaPlayer")
+AudioAttributes = autoclass("android.media.AudioAttributes")
+BuildVersion = autoclass("android.os.Build$VERSION")
+PythonActivity = autoclass("org.kivy.android.PythonActivity")
+String = autoclass("java.lang.String")
+
+DATA_DIR = str(service.getFilesDir().getAbsolutePath())
+DB = os.path.join(DATA_DIR, "minha_agenda.db")
+SONS = os.path.join(DATA_DIR, "sons")
+CHANNEL_ID = "minha_agenda_alarm"
+NOTIFICATION_ID = 4242
+player = None
+ultimo_id = None
+
+def abrir_banco():
+    return sqlite3.connect(DB, timeout=15)
+
+def criar_canal():
+    manager = service.getSystemService(Context.NOTIFICATION_SERVICE)
+    if BuildVersion.SDK_INT >= 26:
+        channel = NotificationChannel(CHANNEL_ID, "Alarmes da Minha Agenda", NotificationManager.IMPORTANCE_HIGH)
+        channel.setDescription("Lembretes e alarmes dos compromissos")
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC)
+        manager.createNotificationChannel(channel)
+    return manager
+
+def parar_som():
+    global player
+    try:
+        if player is not None:
+            player.stop()
+            player.release()
+    except Exception:
+        pass
+    player = None
+
+def tocar_som(nome):
+    global player
+    parar_som()
+    if not nome:
+        return
+    caminho = os.path.join(SONS, os.path.basename(nome))
+    if not os.path.isfile(caminho):
+        return
+    try:
+        player = MediaPlayer()
+        player.setAudioAttributes(AudioAttributes.Builder().setUsage(4).setContentType(4).build())
+        player.setDataSource(caminho)
+        player.setLooping(True)
+        player.prepare()
+        player.start()
+    except Exception as erro:
+        print("Falha ao reproduzir alarme:", erro)
+        parar_som()
+
+def acao_pendente(acao, identificador, request_code):
+    intent = Intent(service, PythonActivity)
+    intent.putExtra("alarme_acao", acao)
+    intent.putExtra("alarme_id", int(identificador))
+    flags = PendingIntent.FLAG_UPDATE_CURRENT
+    if BuildVersion.SDK_INT >= 23:
+        flags |= PendingIntent.FLAG_IMMUTABLE
+    return PendingIntent.getActivity(service, request_code, intent, flags)
+
+def mostrar_notificacao(identificador, descricao):
+    manager = criar_canal()
+    builder = Notification.Builder(service, CHANNEL_ID) if BuildVersion.SDK_INT >= 26 else Notification.Builder(service)
+    builder.setSmallIcon(service.getApplicationInfo().icon)
+    builder.setContentTitle("ALARME — MINHA AGENDA")
+    builder.setContentText(descricao)
+    builder.setCategory(Notification.CATEGORY_ALARM)
+    builder.setPriority(Notification.PRIORITY_MAX)
+    builder.setOngoing(True)
+    builder.setAutoCancel(False)
+    builder.setContentIntent(acao_pendente("abrir", identificador, 8000 + identificador))
+    builder.addAction(0, String("PARAR"), acao_pendente("parar", identificador, 9000 + identificador))
+    builder.addAction(0, String("ADIAR 5 MIN"), acao_pendente("adiar5", identificador, 10000 + identificador))
+    builder.addAction(0, String("ADIAR 10 MIN"), acao_pendente("adiar10", identificador, 11000 + identificador))
+    manager.notify(NOTIFICATION_ID, builder.build())
+
+def remover_notificacao():
+    try:
+        criar_canal().cancel(NOTIFICATION_ID)
+    except Exception:
+        pass
+
+def ciclo():
+    global ultimo_id
+    while True:
+        try:
+            agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+            con = abrir_banco()
+            cur = con.cursor()
+            cur.execute("SELECT id, descricao, aviso, som, avisado, alarme_ativo FROM compromissos ORDER BY aviso")
+            itens = cur.fetchall()
+            disparado = None
+            for ident, descricao, aviso, som, avisado, ativo in itens:
+                if ativo:
+                    disparado = (ident, descricao, som)
+                    break
+                if not avisado and aviso <= agora:
+                    cur.execute("UPDATE compromissos SET avisado=1, alarme_ativo=1 WHERE id=? AND avisado=0", (ident,))
+                    con.commit()
+                    disparado = (ident, descricao, som)
+                    break
+            con.close()
+
+            if disparado:
+                ident, descricao, som = disparado
+                if ultimo_id != ident:
+                    tocar_som(som)
+                    ultimo_id = ident
+                mostrar_notificacao(ident, descricao)
+            else:
+                if ultimo_id is not None:
+                    parar_som()
+                    remover_notificacao()
+                    ultimo_id = None
+        except Exception as erro:
+            print("Erro no monitor de alarmes:", erro)
+        time.sleep(5)
+
+criar_canal()
+ciclo()
