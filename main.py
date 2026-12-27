@@ -157,6 +157,41 @@ def avancar_recorrencia(cursor, identificador):
     return True
 
 
+def adiar_compromisso(cursor, identificador, minutos):
+    """Adia o aviso e desloca a atividade pelo mesmo intervalo."""
+    cursor.execute(
+        "SELECT data, horario, aviso FROM compromissos WHERE id=?",
+        (identificador,)
+    )
+    registro = cursor.fetchone()
+    if not registro:
+        return False
+
+    data, horario, aviso = registro
+    momento_atividade = datetime.strptime(
+        data + " " + horario, "%Y-%m-%d %H:%M"
+    )
+    momento_aviso = datetime.strptime(aviso, "%Y-%m-%d %H:%M")
+
+    novo_aviso = datetime.now() + timedelta(minutes=int(minutos))
+    deslocamento = novo_aviso - momento_aviso
+    nova_atividade = momento_atividade + deslocamento
+
+    # Atualiza os dois horários juntos, preservando a antecedência do aviso.
+    cursor.execute(
+        """UPDATE compromissos
+           SET data=?, horario=?, aviso=?, avisado=0, alarme_ativo=0
+           WHERE id=?""",
+        (
+            nova_atividade.strftime("%Y-%m-%d"),
+            nova_atividade.strftime("%H:%M"),
+            novo_aviso.strftime("%Y-%m-%d %H:%M"),
+            identificador
+        )
+    )
+    return True
+
+
 class MinhaAgenda(App):
 
     def build(self):
@@ -258,10 +293,8 @@ class MinhaAgenda(App):
                     if acao == "parar":
                         avancar_recorrencia(cursor, identificador)
                     elif acao in ("adiar5", "adiar10"):
-                        from datetime import timedelta
                         minutos = 5 if acao == "adiar5" else 10
-                        novo_aviso = datetime.now() + timedelta(minutes=minutos)
-                        cursor.execute("UPDATE compromissos SET aviso=?, avisado=0, alarme_ativo=0 WHERE id=?", (novo_aviso.strftime("%Y-%m-%d %H:%M"), identificador))
+                        adiar_compromisso(cursor, identificador, minutos)
                     conexao.commit()
                     conexao.close()
                     intent.removeExtra("alarme_acao")
@@ -553,13 +586,8 @@ class MinhaAgenda(App):
         if acao == "parar":
             avancar_recorrencia(cursor, identificador)
         else:
-            from datetime import timedelta
             minutos = 5 if acao == "adiar5" else 10
-            novo_aviso = datetime.now() + timedelta(minutes=minutos)
-            cursor.execute(
-                "UPDATE compromissos SET aviso=?, avisado=0, alarme_ativo=0 WHERE id=?",
-                (novo_aviso.strftime("%Y-%m-%d %H:%M"), identificador)
-            )
+            adiar_compromisso(cursor, identificador, minutos)
         conexao.commit()
         conexao.close()
         self.atualizar_painel_avisos()
