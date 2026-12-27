@@ -215,6 +215,7 @@ class MinhaAgenda(App):
             print("Não foi possível preparar o banco de dados:", erro)
 
         self.solicitar_permissao_notificacao()
+        self.verificar_permissao_tela_cheia()
         self._agendar_atualizacao_painel()
 
     def _agendar_atualizacao_painel(self):
@@ -277,6 +278,63 @@ class MinhaAgenda(App):
             print("Permissão de notificação:", erro)
             iniciar_servico_alarme()
 
+    def verificar_permissao_tela_cheia(self):
+        """Solicita ao usuário a permissão especial de tela cheia no Android 14+."""
+        try:
+            from kivy.utils import platform
+            if platform != "android":
+                return
+            from jnius import autoclass
+            versao = autoclass("android.os.Build$VERSION").SDK_INT
+            if versao < 34:
+                return
+            atividade = autoclass("org.kivy.android.PythonActivity").mActivity
+            contexto = atividade.getApplicationContext()
+            gerenciador = contexto.getSystemService(
+                autoclass("android.content.Context").NOTIFICATION_SERVICE
+            )
+            if not gerenciador.canUseFullScreenIntent():
+                Intent = autoclass("android.content.Intent")
+                Uri = autoclass("android.net.Uri")
+                Settings = autoclass("android.provider.Settings")
+                intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                intent.setData(Uri.parse("package:" + contexto.getPackageName()))
+                atividade.startActivity(intent)
+        except Exception as erro:
+            print("Permissão de alarme em tela cheia:", erro)
+
+    def ajustar_tela_bloqueada(self):
+        """Permite que a tela do alarme apareça sobre a tela de bloqueio."""
+        try:
+            from kivy.utils import platform
+            if platform != "android":
+                return
+            conexao = conectar()
+            cursor = conexao.cursor()
+            cursor.execute("SELECT 1 FROM compromissos WHERE alarme_ativo=1 LIMIT 1")
+            alarme_ativo = cursor.fetchone() is not None
+            conexao.close()
+
+            from jnius import autoclass
+            atividade = autoclass("org.kivy.android.PythonActivity").mActivity
+            janela = atividade.getWindow()
+            FLAG_SHOW_WHEN_LOCKED = 0x00080000
+            FLAG_TURN_SCREEN_ON = 0x00200000
+            FLAG_KEEP_SCREEN_ON = 0x00000080
+            flags = FLAG_SHOW_WHEN_LOCKED | FLAG_TURN_SCREEN_ON | FLAG_KEEP_SCREEN_ON
+            if alarme_ativo:
+                if autoclass("android.os.Build$VERSION").SDK_INT >= 27:
+                    atividade.setShowWhenLocked(True)
+                    atividade.setTurnScreenOn(True)
+                janela.addFlags(flags)
+            else:
+                if autoclass("android.os.Build$VERSION").SDK_INT >= 27:
+                    atividade.setShowWhenLocked(False)
+                    atividade.setTurnScreenOn(False)
+                janela.clearFlags(flags)
+        except Exception as erro:
+            print("Não foi possível configurar a tela do alarme:", erro)
+
     def on_resume(self):
         # Os botões da notificação reabrem o app com a ação solicitada.
         try:
@@ -302,6 +360,7 @@ class MinhaAgenda(App):
         except Exception as erro:
             print("Erro ao processar ação do alarme:", erro)
 
+        self.ajustar_tela_bloqueada()
         # Aguarda o Android disponibilizar novamente a superfície gráfica.
         Clock.schedule_once(self._restaurar_interface, 0.25)
         self._agendar_atualizacao_painel()
