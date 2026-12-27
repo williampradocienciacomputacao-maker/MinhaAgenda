@@ -23,9 +23,10 @@ String = autoclass("java.lang.String")
 DATA_DIR = str(service.getFilesDir().getAbsolutePath())
 DB = os.path.join(DATA_DIR, "minha_agenda.db")
 SONS = os.path.join(DATA_DIR, "sons")
-CHANNEL_ID = "minha_agenda_alarm_v2"
+CHANNEL_ID = "minha_agenda_alarm_v3"
 NOTIFICATION_ID = 4242
 player = None
+fallback_ringtone = None
 ultimo_id = None
 wake_lock = None
 
@@ -55,14 +56,14 @@ def criar_canal():
         channel.setVibrationPattern([0, 700, 300, 700, 300, 700])
         # Canal novo (v2) para não herdar a configuração silenciosa anterior.
         RingtoneManager = autoclass("android.media.RingtoneManager")
-        alarm_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        attrs = AudioAttributes.Builder().setUsage(4).setContentType(4).build()
-        channel.setSound(alarm_uri, attrs)
+        notification_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        attrs = AudioAttributes.Builder().setUsage(5).setContentType(4).build()
+        channel.setSound(notification_uri, attrs)
         manager.createNotificationChannel(channel)
     return manager
 
 def parar_som():
-    global player
+    global player, fallback_ringtone
     try:
         if player is not None:
             player.stop()
@@ -70,6 +71,25 @@ def parar_som():
     except Exception:
         pass
     player = None
+    try:
+        if fallback_ringtone is not None and fallback_ringtone.isPlaying():
+            fallback_ringtone.stop()
+    except Exception:
+        pass
+    fallback_ringtone = None
+
+def tocar_notificacao_padrao():
+    global fallback_ringtone
+    try:
+        RingtoneManager = autoclass("android.media.RingtoneManager")
+        uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        fallback_ringtone = RingtoneManager.getRingtone(service, uri)
+        if fallback_ringtone is not None:
+            if BuildVersion.SDK_INT >= 28:
+                fallback_ringtone.setLooping(True)
+            fallback_ringtone.play()
+    except Exception as erro:
+        print("Falha também no toque padrão do Android:", erro)
 
 def tocar_som(nome):
     global player
@@ -86,7 +106,7 @@ def tocar_som(nome):
         else:
             # Som de segurança caso o arquivo escolhido não esteja disponível.
             RingtoneManager = autoclass("android.media.RingtoneManager")
-            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             if uri is None:
                 uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             player.setDataSource(service, uri)
@@ -95,8 +115,9 @@ def tocar_som(nome):
         player.prepare()
         player.start()
     except Exception as erro:
-        print("Falha ao reproduzir alarme:", erro)
+        print("Falha ao reproduzir música personalizada:", erro)
         parar_som()
+        tocar_notificacao_padrao()
 
 def acao_pendente(acao, identificador, request_code):
     intent = Intent(service, PythonActivity)
