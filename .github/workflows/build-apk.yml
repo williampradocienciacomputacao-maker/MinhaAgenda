@@ -48,13 +48,6 @@ jobs:
           java -version
 
 
-      - name: Verificar ambiente
-        run: |
-          python --version
-          python -m pip show buildozer
-          buildozer --version
-          java -version
-
       - name: Compilar APK
         run: |
           buildozer android debug
