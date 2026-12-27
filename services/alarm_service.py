@@ -79,6 +79,7 @@ def tocar_som(nome):
         player.setAudioAttributes(
             AudioAttributes.Builder().setUsage(4).setContentType(4).build()
         )
+        player.setWakeMode(service, PowerManager.PARTIAL_WAKE_LOCK)
         caminho = os.path.join(SONS, os.path.basename(nome)) if nome else ""
         if caminho and os.path.isfile(caminho):
             player.setDataSource(caminho)
@@ -110,7 +111,11 @@ def acao_pendente(acao, identificador, request_code):
 def mostrar_notificacao(identificador, descricao):
     manager = criar_canal()
     builder = Notification.Builder(service, CHANNEL_ID) if BuildVersion.SDK_INT >= 26 else Notification.Builder(service)
-    builder.setSmallIcon(service.getApplicationInfo().icon)
+    # Usa o ícone do app; recorre ao ícone de alarme do Android se estiver ausente.
+    icone = service.getApplicationInfo().icon
+    if not icone:
+        icone = autoclass("android.R$drawable").ic_lock_idle_alarm
+    builder.setSmallIcon(icone)
     builder.setContentTitle("ALARME — MINHA AGENDA")
     builder.setContentText(descricao)
     builder.setCategory(Notification.CATEGORY_ALARM)
