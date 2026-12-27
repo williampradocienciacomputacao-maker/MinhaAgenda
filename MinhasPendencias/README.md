@@ -14,7 +14,10 @@ Aplicativo Android independente, em pasta própria, sem alterar o código da Min
 - Ação para abrir o aplicativo de e-mail com destinatário fixo; o usuário revisa e envia pelo próprio cliente de e-mail.
 
 ## Relatórios
-A exportação em TXT, Excel e PDF não foi incluída nesta versão porque não foi possível validar com segurança a gravação dos três formatos no armazenamento Android. Conforme solicitado, o recurso de relatórios foi desconsiderado nesta atualização.
+- Filtros opcionais por máquina, período e matrícula/nome do manutentor.
+- Exportação de todos os registros em PDF, planilha compatível com Excel (.xls) e CSV.
+- Os relatórios incluem status, máquina, atividade, datas e horários, até três manutentores, peças utilizadas e pendências.
+- No Android, os arquivos são gravados na pasta Documents/MinhasPendencias_Relatorios do armazenamento externo específico do aplicativo. Em outros ambientes, são gravados na pasta Documents dentro dos dados do aplicativo.
 
 ## Compilação
 O workflow **Gerar APK Minhas Pendências** compila o APK no GitHub Actions. O arquivo é publicado como artefato `Minhas-Pendencias-APK`.
