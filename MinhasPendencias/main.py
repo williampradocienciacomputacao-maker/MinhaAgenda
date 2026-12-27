@@ -234,8 +234,39 @@ class MinhasPendenciasApp(App):
         form.add_widget(self._button("Exportar PDF", lambda *_: self.export_report("pdf"), RED))
         form.add_widget(self._button("Exportar Excel", lambda *_: self.export_report("xlsx"), RED))
         form.add_widget(self._button("Exportar CSV", lambda *_: self.export_report("csv"), RED))
+        form.add_widget(self._button("ABRIR PASTA DE RELATÓRIOS", self.open_reports_folder, DARK_RED, dp(52)))
         scroll.add_widget(form)
         self.content.add_widget(scroll)
+
+    def open_reports_folder(self, *_):
+        """Abre o seletor de pastas do Android na localização dos relatórios."""
+        try:
+            self._report_folder()
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            DocumentsContract = autoclass("android.provider.DocumentsContract")
+            Build = autoclass("android.os.Build")
+
+            activity = PythonActivity.mActivity
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+
+            # Android 8+ permite posicionar o seletor inicialmente na pasta.
+            package_name = str(activity.getPackageName())
+            relative_path = "Android/data/" + package_name + "/files/Documents/MinhasPendencias_Relatorios"
+            initial_uri = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:" + relative_path
+            )
+            if int(Build.VERSION.SDK_INT) >= 26:
+                intent.putExtra("android.provider.extra.INITIAL_URI", initial_uri)
+
+            activity.startActivityForResult(intent, 4102)
+        except Exception as exc:
+            self._message("Não foi possível abrir o seletor de pastas do Android: " + str(exc))
 
     def _report_rows(self):
         start, end = self.report_start.text.strip(), self.report_end.text.strip()
