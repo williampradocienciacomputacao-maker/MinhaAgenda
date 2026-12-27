@@ -89,6 +89,12 @@ def conectar():
             "ALTER TABLE compromissos ADD COLUMN alarme_ativo INTEGER DEFAULT 1"
         )
 
+    # Registros antigos futuros nao podem disparar imediatamente.
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+    cursor.execute(
+        "UPDATE compromissos SET alarme_ativo=0 WHERE avisado=0 AND aviso > ?",
+        (agora,)
+    )
     conexao.commit()
     return conexao
 
@@ -107,8 +113,6 @@ class MinhaAgenda(App):
 
     def build(self):
         preparar_arquivos()
-        self.solicitar_permissao_notificacao()
-        iniciar_servico_alarme()
         self.title = "Minha Agenda"
         self.tela = BoxLayout(
             orientation="vertical",
@@ -118,6 +122,11 @@ class MinhaAgenda(App):
 
         self.mostrar_inicio()
         return self.tela
+
+    def on_start(self):
+        # Inicia o servico quando a Activity Android ja esta disponivel.
+        self.solicitar_permissao_notificacao()
+        iniciar_servico_alarme()
 
     def solicitar_permissao_notificacao(self):
         try:
@@ -343,7 +352,7 @@ class MinhaAgenda(App):
             cursor.execute("""
                 INSERT INTO compromissos
                 (data, horario, descricao, aviso, avisado, som, alarme_ativo)
-                VALUES (?, ?, ?, ?, 0, ?, 1)
+                VALUES (?, ?, ?, ?, 0, ?, 0)
             """, (data, horario, descricao, aviso, self.som_atual))
 
             conexao.commit()
