@@ -106,7 +106,7 @@ def tocar_som(nome):
         else:
             # Som de segurança caso o arquivo escolhido não esteja disponível.
             RingtoneManager = autoclass("android.media.RingtoneManager")
-            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             if uri is None:
                 uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             player.setDataSource(service, uri)
