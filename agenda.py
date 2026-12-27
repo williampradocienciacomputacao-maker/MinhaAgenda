@@ -281,16 +281,37 @@ def parar_alarme(id_compromisso):
 
 
 def adiar_alarme(id_compromisso, minutos):
-    novo_aviso = datetime.now() + timedelta(minutes=minutos)
-
     con = conectar()
     cur = con.cursor()
 
+    cur.execute(
+        "SELECT data, horario, aviso FROM compromissos WHERE id = ?",
+        (id_compromisso,)
+    )
+    registro = cur.fetchone()
+
+    if not registro:
+        con.close()
+        print("Compromisso não encontrado.")
+        return
+
+    data, horario, aviso = registro
+    momento_atividade = datetime.strptime(
+        data + " " + horario, "%Y-%m-%d %H:%M"
+    )
+    momento_aviso = datetime.strptime(aviso, "%Y-%m-%d %H:%M")
+
+    novo_aviso = datetime.now() + timedelta(minutes=int(minutos))
+    deslocamento = novo_aviso - momento_aviso
+    nova_atividade = momento_atividade + deslocamento
+
     cur.execute("""
         UPDATE compromissos
-        SET aviso = ?, avisado = 0, alarme_ativo = 0
+        SET data = ?, horario = ?, aviso = ?, avisado = 0, alarme_ativo = 0
         WHERE id = ?
     """, (
+        nova_atividade.strftime("%Y-%m-%d"),
+        nova_atividade.strftime("%H:%M"),
         novo_aviso.strftime("%Y-%m-%d %H:%M"),
         id_compromisso
     ))
@@ -305,7 +326,7 @@ def adiar_alarme(id_compromisso, minutos):
         str(1000 + id_compromisso)
     ])
 
-    print(f"Alarme adiado por {minutos} minutos.")
+    print(f"Alarme e compromisso adiados por {minutos} minutos.")
 
 
 def acionar_notificacao(id_compromisso, descricao):
