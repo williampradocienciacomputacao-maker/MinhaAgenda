@@ -54,8 +54,8 @@ def iniciar_servico_alarme():
             return
         from jnius import autoclass
         atividade = autoclass("org.kivy.android.PythonActivity").mActivity
-        nome = "br.com.minhaagenda.minhaagenda.ServiceAlarmService"
-        servico = autoclass(nome)
+        # Serviço Python registrado pelo python-for-android.
+        servico = autoclass("org.kivy.android.PythonService")
         servico.start(atividade, "")
     except Exception as erro:
         print("Não foi possível iniciar o serviço de alarmes:", erro)
@@ -621,10 +621,12 @@ class MinhaAgenda(App):
             for registro in registros:
                 identificador, data, horario, descricao, aviso = registro
 
+                data_br = datetime.strptime(data, "%Y-%m-%d").strftime("%d/%m/%Y")
+                aviso_br = datetime.strptime(aviso, "%Y-%m-%d %H:%M").strftime("%d/%m/%Y %H:%M")
                 texto = (
                     f"{descricao}\n"
-                    f"Data: {data}  Horário: {horario}\n"
-                    f"Aviso: {aviso}\n"
+                    f"Data: {data_br}  Horário: {horario}\n"
+                    f"Aviso: {aviso_br}\n"
                     f"ID: {identificador}"
                 )
 
