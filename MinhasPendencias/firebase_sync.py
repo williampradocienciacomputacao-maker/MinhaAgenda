@@ -184,16 +184,24 @@ class FirebaseSync:
         data["updated_by"] = self.uid
         data["updated_at"] = datetime.now(timezone.utc).isoformat()
         fields = {key: _to_firestore(value) for key, value in data.items()
-                  if key not in ("id",)}
+                  if key not in ("id", "sync_state")}
         url = FIRESTORE_BASE + "/tarefas/" + urllib.parse.quote(str(task["cloud_id"]), safe="")
         return self._request(url, "PATCH", {"fields": fields})
 
     def download_tasks(self):
-        result = self._request(FIRESTORE_BASE + "/tarefas?pageSize=500")
         tasks = []
-        for document in result.get("documents", []):
-            fields = document.get("fields", {})
-            item = {key: _from_firestore(value) for key, value in fields.items()}
-            item["cloud_id"] = document["name"].rsplit("/", 1)[-1]
-            tasks.append(item)
+        page_token = ""
+        while True:
+            url = FIRESTORE_BASE + "/tarefas?pageSize=500"
+            if page_token:
+                url += "&pageToken=" + urllib.parse.quote(page_token, safe="")
+            result = self._request(url)
+            for document in result.get("documents", []):
+                fields = document.get("fields", {})
+                item = {key: _from_firestore(value) for key, value in fields.items()}
+                item["cloud_id"] = document["name"].rsplit("/", 1)[-1]
+                tasks.append(item)
+            page_token = result.get("nextPageToken", "")
+            if not page_token:
+                break
         return tasks
