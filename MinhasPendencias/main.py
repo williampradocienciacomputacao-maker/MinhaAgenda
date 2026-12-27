@@ -199,7 +199,14 @@ class MinhasPendenciasApp(App):
                                              lambda _btn, task_id=row["id"]: self.complete_dialog(task_id),
                                              GREEN, dp(44)))
             else:
-                card.add_widget(self._label("Concluída em: " + (row["completed_at"] or "-"), dp(23), GREEN, "13sp"))
+                card.add_widget(self._label("Início: " + ((row["start_date"] or "-") + " " + (row["start_time"] or "")), dp(23), MUTED, "13sp"))
+                card.add_widget(self._label("Término: " + (row["completed_at"] or "-"), dp(23), GREEN, "13sp"))
+                team = []
+                for n in (1, 2, 3):
+                    ident, name = row["maint%d_id" % n], row["maint%d_name" % n]
+                    if ident or name: team.append((ident or "-") + " - " + (name or "-"))
+                if team: card.add_widget(self._label("Manutentores: " + " | ".join(team), dp(42), TEXT, "12sp"))
+                if row["parts"]: card.add_widget(self._label("Peças: " + row["parts"], dp(48), TEXT, "12sp"))
                 if row["pending"]:
                     card.add_widget(self._button("ENVIAR PENDÊNCIA AO GESTOR",
                                                  lambda _btn, task=dict(row): self.send_email(task),
