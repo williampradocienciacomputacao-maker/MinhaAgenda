@@ -115,7 +115,6 @@ class MinhasPendenciasApp(App):
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN))
-        bar.add_widget(self._button("Exportar relatórios", self.export_dialog, (0.20, 0.35, 0.55)))
         return bar
 
     def _prepare_content(self):
@@ -270,9 +269,6 @@ class MinhasPendenciasApp(App):
             if pending.text.strip() and send_now["value"]: self.send_email(task_data)
         actions.add_widget(self._button("CONFIRMAR FECHAMENTO", confirm, GREEN, dp(44)))
         box.add_widget(actions); popup.open()
-
-    def export_dialog(self, *_):
-        self._message("A exportação em TXT, Excel e PDF será disponibilizada após validar a compatibilidade dos três formatos com o Android.")
 
     def _toggle_email(self, button, state):
         state["value"] = not state["value"]
