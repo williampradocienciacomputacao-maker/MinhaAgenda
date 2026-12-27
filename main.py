@@ -284,12 +284,41 @@ class MinhaAgenda(App):
 
     def limpar(self):
         self.tela.clear_widgets()
-        # Este controle permanece disponível em todas as telas do aplicativo.
-        self.tela.add_widget(self.botao(
+        # Barra superior fixa com reduzir tela e relógio no canto direito.
+        barra_superior = BoxLayout(
+            orientation="horizontal", spacing=dp(8),
+            size_hint_y=None, height=dp(44)
+        )
+        reduzir = self.botao(
             "↙  REDUZIR TELA",
             self.minimizar_aplicativo,
             (0.22, 0.28, 0.38, 1)
-        ))
+        )
+        reduzir.size_hint_x = None
+        reduzir.width = dp(150)
+        reduzir.height = dp(44)
+        barra_superior.add_widget(reduzir)
+
+        self.relogio_label = Label(
+            text="",
+            color=(0.78, 0.86, 0.98, 1),
+            font_size=sp(12),
+            halign="right",
+            valign="middle",
+            size_hint_x=1
+        )
+        self.relogio_label.bind(
+            size=lambda widget, valor: setattr(widget, "text_size", valor)
+        )
+        barra_superior.add_widget(self.relogio_label)
+        self.tela.add_widget(barra_superior)
+        self.atualizar_relogio()
+
+    def atualizar_relogio(self, *args):
+        relogio = getattr(self, "relogio_label", None)
+        if relogio is not None:
+            agora = datetime.now()
+            relogio.text = agora.strftime("%d/%m/%Y\\n%H:%M:%S")
 
     def titulo(self, texto, tamanho=24):
         return Label(
@@ -399,15 +428,26 @@ class MinhaAgenda(App):
         )
 
     def atualizar_painel_avisos(self, *args):
+        # O relógio continua atualizando em qualquer tela do aplicativo.
+        self.atualizar_relogio()
         painel = getattr(self, "painel_avisos", None)
-        if painel is None or painel.parent is None:
-            return
-        painel.clear_widgets()
+        painel_visivel = painel is not None and painel.parent is not None
+        if painel_visivel:
+            painel.clear_widgets()
         self._fase_pisca = not getattr(self, "_fase_pisca", False)
         try:
             conexao = conectar()
             cursor = conexao.cursor()
             agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+            # A própria interface ativa o aviso quando chega sua data/hora.
+            # Assim o pisca-pisca não depende do serviço Android em segundo plano.
+            cursor.execute("""
+                UPDATE compromissos
+                SET avisado=1, alarme_ativo=1
+                WHERE aviso <= ? AND avisado=0
+            """, (agora,))
+            conexao.commit()
             cursor.execute("""
                 SELECT id, data, horario, descricao
                 FROM compromissos
@@ -429,11 +469,24 @@ class MinhaAgenda(App):
             # O destaque vermelho depende exclusivamente do aviso disparado,
             # nunca do horário de início do compromisso.
             ativos = [r for r in registros if r[5] == 1]
+
+            # Pisca o fundo de toda a janela somente enquanto um aviso estiver ativo.
             if ativos:
-                intensidade = 0.34 if self._fase_pisca else 0.12
-                self._painel_cor.rgba = (0.85, 0.01, 0.03, intensidade)
+                Window.clearcolor = (
+                    (0.62, 0.015, 0.025, 1) if self._fase_pisca
+                    else (0.04, 0.07, 0.12, 1)
+                )
+                if hasattr(self, "_painel_cor"):
+                    intensidade = 0.58 if self._fase_pisca else 0.18
+                    self._painel_cor.rgba = (0.95, 0.01, 0.02, intensidade)
             else:
-                self._painel_cor.rgba = (0, 0, 0, 0)
+                Window.clearcolor = (0.04, 0.07, 0.12, 1)
+                if hasattr(self, "_painel_cor"):
+                    self._painel_cor.rgba = (0, 0, 0, 0)
+
+            # Em telas secundárias, mantém o alerta visual global sem redesenhar painel inexistente.
+            if not painel_visivel:
+                return
 
             for ident, data, horario, descricao in em_andamento:
                 painel.add_widget(Label(
