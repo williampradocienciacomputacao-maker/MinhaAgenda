@@ -179,7 +179,47 @@ class MinhaAgenda(App):
             print("Não foi possível preparar o banco de dados:", erro)
 
         self.solicitar_permissao_notificacao()
-        Clock.schedule_interval(self.atualizar_painel_avisos, 1)
+        self._agendar_atualizacao_painel()
+
+    def _agendar_atualizacao_painel(self):
+        # Mantém somente um evento ativo; evita duplicação ao voltar do segundo plano.
+        evento = getattr(self, "_evento_painel", None)
+        if evento is not None:
+            evento.cancel()
+        self._evento_painel = Clock.schedule_interval(
+            self.atualizar_painel_avisos, 1
+        )
+
+    def on_pause(self):
+        # O Android pode suspender e recriar a superfície gráfica do Kivy.
+        # Pausa o redesenho periódico enquanto o app estiver em segundo plano.
+        evento = getattr(self, "_evento_painel", None)
+        if evento is not None:
+            evento.cancel()
+            self._evento_painel = None
+        return True
+
+    def _restaurar_interface(self, *args):
+        try:
+            Window.clearcolor = (0.04, 0.07, 0.12, 1)
+            if getattr(self, "tela", None) is None:
+                return
+            # Garante que a raiz continue ligada à janela após o retorno.
+            if self.root is not self.tela:
+                self.root = self.tela
+            if not self.tela.children:
+                self.mostrar_inicio()
+            self.tela.do_layout()
+            self.tela.canvas.ask_update()
+            Window.canvas.ask_update()
+            Clock.schedule_once(
+                lambda dt: self.atualizar_painel_avisos(), 0
+            )
+            Clock.schedule_once(
+                lambda dt: self.tela.do_layout(), 0.15
+            )
+        except Exception as erro:
+            print("Erro ao restaurar a interface:", erro)
 
     def solicitar_permissao_notificacao(self):
         try:
@@ -227,6 +267,10 @@ class MinhaAgenda(App):
                     intent.removeExtra("alarme_id")
         except Exception as erro:
             print("Erro ao processar ação do alarme:", erro)
+
+        # Aguarda o Android disponibilizar novamente a superfície gráfica.
+        Clock.schedule_once(self._restaurar_interface, 0.25)
+        self._agendar_atualizacao_painel()
         return True
 
     def limpar(self):
