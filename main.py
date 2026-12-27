@@ -82,6 +82,11 @@ def conectar():
     cursor.execute("PRAGMA table_info(compromissos)")
     colunas = [coluna[1] for coluna in cursor.fetchall()]
 
+    if "confirmado" not in colunas:
+        cursor.execute(
+            "ALTER TABLE compromissos ADD COLUMN confirmado INTEGER DEFAULT 0"
+        )
+
     if "som" not in colunas:
         cursor.execute("ALTER TABLE compromissos ADD COLUMN som TEXT")
 
@@ -125,19 +130,27 @@ class MinhaAgenda(App):
         return self.tela
 
     def on_start(self):
-        # Inicia o servico quando a Activity Android ja esta disponivel.
+        # O serviço só inicia depois da resposta à permissão Android.
         self.solicitar_permissao_notificacao()
-        iniciar_servico_alarme()
-        Clock.schedule_interval(self.atualizar_painel_avisos, 2)
+        Clock.schedule_interval(self.atualizar_painel_avisos, 1)
 
     def solicitar_permissao_notificacao(self):
         try:
             from kivy.utils import platform
-            if platform == "android":
+            if platform != "android":
+                return
+            from jnius import autoclass
+            versao = autoclass("android.os.Build$VERSION").SDK_INT
+            if versao >= 33:
                 from android.permissions import request_permissions, Permission
-                request_permissions([Permission.POST_NOTIFICATIONS])
+                def resultado_permissao(permissoes, resultados):
+                    iniciar_servico_alarme()
+                request_permissions([Permission.POST_NOTIFICATIONS], resultado_permissao)
+            else:
+                iniciar_servico_alarme()
         except Exception as erro:
             print("Permissão de notificação:", erro)
+            iniciar_servico_alarme()
 
     def on_resume(self):
         # Os botões da notificação reabrem o app com a ação solicitada.
@@ -225,10 +238,12 @@ class MinhaAgenda(App):
         )
         self.tela.add_widget(subtitulo)
 
-        # Painel de avisos dentro do aplicativo (independente da notificacao Android).
+        self.tela.add_widget(self.titulo("Minha Agenda", 25))
+
+        self._fase_pisca = False
         self.painel_avisos = BoxLayout(
             orientation="vertical", spacing=dp(5), padding=dp(8),
-            size_hint_y=None, height=dp(170)
+            size_hint_y=None, height=dp(215)
         )
         self.tela.add_widget(self.painel_avisos)
         self.atualizar_painel_avisos()
@@ -266,9 +281,20 @@ class MinhaAgenda(App):
         if painel is None or painel.parent is None:
             return
         painel.clear_widgets()
+        self._fase_pisca = not getattr(self, "_fase_pisca", False)
         try:
             conexao = conectar()
             cursor = conexao.cursor()
+            agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+            cursor.execute("""
+                SELECT id, data, horario, descricao
+                FROM compromissos
+                WHERE (data || ' ' || horario) <= ? AND confirmado=0
+                ORDER BY data, horario
+                LIMIT 2
+            """, (agora,))
+            em_andamento = cursor.fetchall()
+
             cursor.execute("""
                 SELECT id, data, horario, descricao, aviso, alarme_ativo
                 FROM compromissos
@@ -278,6 +304,20 @@ class MinhaAgenda(App):
             """)
             registros = cursor.fetchall()
             conexao.close()
+
+            for ident, data, horario, descricao in em_andamento:
+                cor = (1, 0.12, 0.12, 1) if self._fase_pisca else (0.48, 0.03, 0.05, 1)
+                painel.add_widget(Label(
+                    text="● COMPROMISSO EM ANDAMENTO: " + descricao,
+                    color=cor, bold=True, font_size=sp(14),
+                    size_hint_y=None, height=dp(30)
+                ))
+                painel.add_widget(self.botao(
+                    "CONFIRMAR",
+                    lambda btn, i=ident: self.confirmar_compromisso(i),
+                    (0.12, 0.48, 0.27, 1)
+                ))
+
             ativos = [r for r in registros if r[5] == 1]
             if ativos:
                 for ident, data, horario, descricao, aviso, ativo in ativos:
@@ -315,6 +355,15 @@ class MinhaAgenda(App):
                 color=(1, 0.5, 0.5, 1), font_size=sp(12)
             ))
             print("Erro no painel de avisos:", erro)
+
+    def confirmar_compromisso(self, identificador):
+        conexao = conectar()
+        cursor = conexao.cursor()
+        cursor.execute("UPDATE compromissos SET confirmado=1 WHERE id=?", (identificador,))
+        conexao.commit()
+        conexao.close()
+        self.atualizar_painel_avisos()
+        self.mensagem("Compromisso confirmado com sucesso.")
 
     def acao_alarme_tela(self, identificador, acao):
         conexao = conectar()
