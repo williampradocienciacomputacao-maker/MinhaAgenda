@@ -9,7 +9,7 @@ version = 1.0
 source.dir = .
 source.include_exts = py,db,mp3,wav,ogg,png,jpg,kv
 
-requirements = python3,kivy,plyer
+requirements = python3,kivy,plyer,charset_normalizer==3.4.4
 
 orientation = portrait
 fullscreen = 0
