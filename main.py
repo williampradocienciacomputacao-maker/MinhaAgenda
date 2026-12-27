@@ -273,8 +273,29 @@ class MinhaAgenda(App):
         self._agendar_atualizacao_painel()
         return True
 
+    def minimizar_aplicativo(self, *args):
+        try:
+            from kivy.utils import platform
+            if platform == "android":
+                from jnius import autoclass
+                atividade = autoclass("org.kivy.android.PythonActivity").mActivity
+                atividade.moveTaskToBack(True)
+                return
+        except Exception as erro:
+            print("Não foi possível minimizar pelo Android:", erro)
+        try:
+            Window.minimize()
+        except Exception as erro:
+            print("Não foi possível minimizar a janela:", erro)
+
     def limpar(self):
         self.tela.clear_widgets()
+        # Este controle permanece disponível em todas as telas do aplicativo.
+        self.tela.add_widget(self.botao(
+            "⌄  MINIMIZAR",
+            self.minimizar_aplicativo,
+            (0.22, 0.28, 0.38, 1)
+        ))
 
     def titulo(self, texto, tamanho=24):
         return Label(
