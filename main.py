@@ -1,5 +1,6 @@
 
 import os
+import shutil
 import sqlite3
 from datetime import datetime
 
@@ -18,8 +19,44 @@ from kivy.graphics import Color, RoundedRectangle
 
 # PASTAS DO APLICATIVO
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-BANCO = os.path.join(BASE_DIR, "minha_agenda.db")
-PASTA_SONS = os.path.join(BASE_DIR, "sons")
+
+def diretorio_dados():
+    try:
+        from kivy.utils import platform
+        if platform == "android":
+            from jnius import autoclass
+            atividade = autoclass("org.kivy.android.PythonActivity").mActivity
+            return str(atividade.getFilesDir().getAbsolutePath())
+    except Exception:
+        pass
+    return BASE_DIR
+
+DADOS_DIR = diretorio_dados()
+BANCO = os.path.join(DADOS_DIR, "minha_agenda.db")
+PASTA_SONS = os.path.join(DADOS_DIR, "sons")
+SONS_ORIGEM = os.path.join(BASE_DIR, "sons")
+
+def preparar_arquivos():
+    os.makedirs(PASTA_SONS, exist_ok=True)
+    if os.path.isdir(SONS_ORIGEM):
+        for nome in os.listdir(SONS_ORIGEM):
+            origem = os.path.join(SONS_ORIGEM, nome)
+            destino = os.path.join(PASTA_SONS, nome)
+            if os.path.isfile(origem) and not os.path.exists(destino):
+                shutil.copy2(origem, destino)
+
+def iniciar_servico_alarme():
+    try:
+        from kivy.utils import platform
+        if platform != "android":
+            return
+        from jnius import autoclass
+        atividade = autoclass("org.kivy.android.PythonActivity").mActivity
+        nome = "br.com.minhaagenda.minhaagenda.ServiceAlarmService"
+        servico = autoclass(nome)
+        servico.start(atividade, "")
+    except Exception as erro:
+        print("Não foi possível iniciar o serviço de alarmes:", erro)
 
 Window.clearcolor = (0.04, 0.07, 0.12, 1)
 
@@ -69,6 +106,9 @@ def listar_sons():
 class MinhaAgenda(App):
 
     def build(self):
+        preparar_arquivos()
+        self.solicitar_permissao_notificacao()
+        iniciar_servico_alarme()
         self.title = "Minha Agenda"
         self.tela = BoxLayout(
             orientation="vertical",
@@ -78,6 +118,43 @@ class MinhaAgenda(App):
 
         self.mostrar_inicio()
         return self.tela
+
+    def solicitar_permissao_notificacao(self):
+        try:
+            from kivy.utils import platform
+            if platform == "android":
+                from android.permissions import request_permissions, Permission
+                request_permissions([Permission.POST_NOTIFICATIONS])
+        except Exception as erro:
+            print("Permissão de notificação:", erro)
+
+    def on_resume(self):
+        # Os botões da notificação reabrem o app com a ação solicitada.
+        try:
+            from kivy.utils import platform
+            if platform == "android":
+                from jnius import autoclass
+                atividade = autoclass("org.kivy.android.PythonActivity").mActivity
+                intent = atividade.getIntent()
+                acao = intent.getStringExtra("alarme_acao")
+                identificador = intent.getIntExtra("alarme_id", -1)
+                if acao and identificador > 0:
+                    conexao = conectar()
+                    cursor = conexao.cursor()
+                    if acao == "parar":
+                        cursor.execute("UPDATE compromissos SET alarme_ativo=0, avisado=1 WHERE id=?", (identificador,))
+                    elif acao in ("adiar5", "adiar10"):
+                        from datetime import timedelta
+                        minutos = 5 if acao == "adiar5" else 10
+                        novo_aviso = datetime.now() + timedelta(minutes=minutos)
+                        cursor.execute("UPDATE compromissos SET aviso=?, avisado=0, alarme_ativo=0 WHERE id=?", (novo_aviso.strftime("%Y-%m-%d %H:%M"), identificador))
+                    conexao.commit()
+                    conexao.close()
+                    intent.removeExtra("alarme_acao")
+                    intent.removeExtra("alarme_id")
+        except Exception as erro:
+            print("Erro ao processar ação do alarme:", erro)
+        return True
 
     def limpar(self):
         self.tela.clear_widgets()
