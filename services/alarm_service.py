@@ -145,6 +145,7 @@ def mostrar_notificacao(identificador, descricao):
     if BuildVersion.SDK_INT < 26:
         RingtoneManager = autoclass("android.media.RingtoneManager")
         builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+    builder.setOnlyAlertOnce(True)
     builder.setOngoing(True)
     builder.setAutoCancel(False)
     builder.setContentIntent(acao_pendente("abrir", identificador, 8000 + identificador))
