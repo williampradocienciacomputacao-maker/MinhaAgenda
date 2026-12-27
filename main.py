@@ -318,7 +318,7 @@ class MinhaAgenda(App):
         relogio = getattr(self, "relogio_label", None)
         if relogio is not None:
             agora = datetime.now()
-            relogio.text = agora.strftime("%d/%m/%Y\\n%H:%M:%S")
+            relogio.text = agora.strftime("%d/%m/%Y\n%H:%M:%S")
 
     def titulo(self, texto, tamanho=24):
         return Label(
