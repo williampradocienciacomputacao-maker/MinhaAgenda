@@ -1,0 +1,278 @@
+# -*- coding: utf-8 -*-
+from datetime import datetime
+import os
+import sqlite3
+from urllib.parse import quote
+
+from kivy.app import App
+from kivy.metrics import dp
+from kivy.core.window import Window
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.textinput import TextInput
+from kivy.uix.button import Button
+from kivy.uix.label import Label
+from kivy.uix.popup import Popup
+from kivy.utils import get_color_from_hex
+
+RED = get_color_from_hex("#B71C1C")
+DARK_RED = get_color_from_hex("#8E0000")
+LIGHT = get_color_from_hex("#FFF5F5")
+TEXT = get_color_from_hex("#242424")
+MUTED = get_color_from_hex("#666666")
+GREEN = get_color_from_hex("#247A42")
+GESTOR_EMAIL = "william.prado.s8d@sa.denso.com"
+
+
+class MinhasPendenciasApp(App):
+    title = "Minhas Pendências"
+
+    def build(self):
+        Window.clearcolor = LIGHT
+        self.db_path = os.path.join(self.user_data_dir, "minhas_pendencias.db")
+        self._init_db()
+        self.current_view = "abertas"
+
+        self.root_box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(10))
+        header = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(82),
+                           padding=[dp(12), dp(8)], spacing=dp(3))
+        header.canvas.before.clear()
+        from kivy.graphics import Color, Rectangle
+        with header.canvas.before:
+            Color(*RED)
+            self.header_rect = Rectangle(pos=header.pos, size=header.size)
+        header.bind(pos=lambda w, p: setattr(self.header_rect, "pos", p),
+                    size=lambda w, s: setattr(self.header_rect, "size", s))
+        header.add_widget(Label(text="[b]MINHAS PENDÊNCIAS[/b]", markup=True,
+                                color=(1, 1, 1, 1), font_size="22sp",
+                                halign="left", valign="middle"))
+        header.add_widget(Label(text="Manutenção UOM Denso", color=(1, 1, 1, .95),
+                                font_size="14sp", halign="left", valign="middle"))
+        self.root_box.add_widget(header)
+
+        self.content = BoxLayout(orientation="vertical", spacing=dp(8))
+        self.root_box.add_widget(self.content)
+        self.show_form()
+        return self.root_box
+
+    def _connect(self):
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self):
+        with self._connect() as con:
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    machine TEXT NOT NULL,
+                    task_date TEXT NOT NULL,
+                    task_time TEXT NOT NULL,
+                    activity TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'aberta',
+                    pending TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    completed_at TEXT DEFAULT ''
+                )
+            """)
+
+    def _label(self, value, size=dp(24), color=TEXT, font="15sp", bold=False):
+        return Label(text=value, size_hint_y=None, height=size, color=color,
+                     font_size=font, bold=bold, halign="left", valign="middle")
+
+    def _button(self, text, callback, color=RED, height=dp(46)):
+        btn = Button(text=text, size_hint_y=None, height=height,
+                     background_normal="", background_down="",
+                     background_color=color, color=(1, 1, 1, 1),
+                     font_size="15sp", bold=True)
+        btn.bind(on_release=callback)
+        return btn
+
+    def _field(self, hint, value="", multiline=False, height=dp(48)):
+        field = TextInput(hint_text=hint, text=value, multiline=multiline,
+                          size_hint_y=None, height=height, padding=[dp(10), dp(10)],
+                          background_normal="", background_active="",
+                          background_color=(1, 1, 1, 1), foreground_color=TEXT,
+                          hint_text_color=(.45, .45, .45, 1), cursor_color=RED,
+                          font_size="16sp")
+        return field
+
+    def _nav(self):
+        bar = GridLayout(cols=3, spacing=dp(6), size_hint_y=None, height=dp(46))
+        bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED))
+        bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED))
+        bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN))
+        return bar
+
+    def _prepare_content(self):
+        self.content.clear_widgets()
+        self.content.add_widget(self._nav())
+
+    def show_form(self):
+        self.current_view = "form"
+        self._prepare_content()
+        scroll = ScrollView()
+        form = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(2), dp(6)],
+                         size_hint_y=None)
+        form.bind(minimum_height=form.setter("height"))
+        form.add_widget(self._label("CADASTRAR ATIVIDADE", dp(34), RED, "18sp", True))
+        now = datetime.now()
+        self.machine = self._field("Máquina / equipamento")
+        self.date = self._field("Data (DD/MM/AAAA)", now.strftime("%d/%m/%Y"))
+        self.time = self._field("Hora (HH:MM)", now.strftime("%H:%M"))
+        self.activity = self._field("Descreva a atividade a realizar", multiline=True, height=dp(110))
+        for title, widget in (("Máquina", self.machine), ("Data da atividade", self.date),
+                              ("Horário", self.time), ("Atividade", self.activity)):
+            form.add_widget(self._label(title, dp(24), MUTED, "13sp", True))
+            form.add_widget(widget)
+        form.add_widget(self._button("SALVAR ATIVIDADE", self.save_task, RED, dp(52)))
+        form.add_widget(self._label("Os registros ficam salvos neste dispositivo.", dp(28), MUTED, "12sp"))
+        scroll.add_widget(form)
+        self.content.add_widget(scroll)
+
+    def save_task(self, *_):
+        machine = self.machine.text.strip()
+        date = self.date.text.strip()
+        time = self.time.text.strip()
+        activity = self.activity.text.strip()
+        if not all((machine, date, time, activity)):
+            self._message("Preencha máquina, data, horário e atividade.")
+            return
+        try:
+            datetime.strptime(date, "%d/%m/%Y")
+            datetime.strptime(time, "%H:%M")
+        except ValueError:
+            self._message("Confira a data (DD/MM/AAAA) e o horário (HH:MM).")
+            return
+        with self._connect() as con:
+            con.execute("""INSERT INTO tasks
+                (machine, task_date, task_time, activity, created_at)
+                VALUES (?, ?, ?, ?, ?)""",
+                (machine, date, time, activity, datetime.now().strftime("%d/%m/%Y %H:%M:%S")))
+        self._message("Atividade cadastrada com sucesso.")
+        self.show_list("abertas")
+
+    def show_list(self, view):
+        self.current_view = view
+        self._prepare_content()
+        title = "ATIVIDADES EM ABERTO" if view == "abertas" else "TAREFAS CONCLUÍDAS"
+        self.content.add_widget(self._label(title, dp(34), RED, "18sp", True))
+        scroll = ScrollView()
+        items = BoxLayout(orientation="vertical", spacing=dp(9), padding=[dp(2), dp(4)],
+                          size_hint_y=None)
+        items.bind(minimum_height=items.setter("height"))
+        status = "aberta" if view == "abertas" else "concluida"
+        with self._connect() as con:
+            rows = con.execute("SELECT * FROM tasks WHERE status=? ORDER BY id DESC", (status,)).fetchall()
+        if not rows:
+            items.add_widget(self._label("Nenhuma atividade encontrada.", dp(50), MUTED))
+        for row in rows:
+            card = BoxLayout(orientation="vertical", spacing=dp(5), padding=dp(10),
+                             size_hint_y=None)
+            card.bind(minimum_height=card.setter("height"))
+            from kivy.graphics import Color, RoundedRectangle
+            with card.canvas.before:
+                Color(1, 1, 1, 1)
+                bg = RoundedRectangle(pos=card.pos, size=card.size, radius=[dp(8)])
+            card.bind(pos=lambda w, p, bg=bg: setattr(bg, "pos", p),
+                      size=lambda w, s, bg=bg: setattr(bg, "size", s))
+            card.add_widget(self._label("Máquina: " + row["machine"], dp(27), RED, "16sp", True))
+            card.add_widget(self._label("Data: " + row["task_date"] + "   Hora: " + row["task_time"], dp(24)))
+            card.add_widget(self._label("Atividade: " + row["activity"], dp(0) if False else dp(24)))
+            if row["pending"]:
+                card.add_widget(self._label("Pendência: " + row["pending"], dp(0) if False else dp(24), DARK_RED))
+            if view == "abertas":
+                card.add_widget(self._button("CONCLUIR / REGISTRAR PENDÊNCIA",
+                                             lambda _btn, task_id=row["id"]: self.complete_dialog(task_id),
+                                             GREEN, dp(44)))
+            else:
+                card.add_widget(self._label("Concluída em: " + (row["completed_at"] or "-"), dp(23), GREEN, "13sp"))
+                if row["pending"]:
+                    card.add_widget(self._button("ENVIAR PENDÊNCIA AO GESTOR",
+                                                 lambda _btn, task=dict(row): self.send_email(task),
+                                                 RED, dp(42)))
+            items.add_widget(card)
+        scroll.add_widget(items)
+        self.content.add_widget(scroll)
+
+    def complete_dialog(self, task_id):
+        with self._connect() as con:
+            task = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not task:
+            return
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(12))
+        box.add_widget(self._label("CONFIRMAR CONCLUSÃO", dp(32), RED, "18sp", True))
+        box.add_widget(self._label("Máquina: " + task["machine"], dp(25)))
+        box.add_widget(self._label("Atividade: " + task["activity"], dp(44)))
+        box.add_widget(self._label("Registre abaixo qualquer serviço que ficou pendente. Se não houver, deixe em branco.", dp(48), MUTED, "13sp"))
+        pending = self._field("Descreva as pendências (opcional)", multiline=True, height=dp(105))
+        box.add_widget(pending)
+        send_now = {"value": False}
+        toggle = self._button("☐ Enviar e-mail ao gestor agora", lambda *_: self._toggle_email(toggle, send_now), DARK_RED, dp(44))
+        box.add_widget(toggle)
+        actions = GridLayout(cols=2, spacing=dp(8), size_hint_y=None, height=dp(46))
+        popup = Popup(title="Finalizar atividade", content=box, size_hint=(.94, .82), auto_dismiss=False)
+        actions.add_widget(self._button("CANCELAR", lambda *_: popup.dismiss(), MUTED, dp(44)))
+        def confirm(*_):
+            text = pending.text.strip()
+            with self._connect() as con:
+                con.execute("UPDATE tasks SET status='concluida', pending=?, completed_at=? WHERE id=?",
+                            (text, datetime.now().strftime("%d/%m/%Y %H:%M:%S"), task_id))
+                updated = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+                task_data = dict(updated)
+            popup.dismiss()
+            self.show_list("concluidas")
+            if text and send_now["value"]:
+                self.send_email(task_data)
+        actions.add_widget(self._button("CONFIRMAR CONCLUSÃO", confirm, GREEN, dp(44)))
+        box.add_widget(actions)
+        popup.open()
+
+    def _toggle_email(self, button, state):
+        state["value"] = not state["value"]
+        button.text = ("☑ Enviar e-mail ao gestor agora" if state["value"]
+                       else "☐ Enviar e-mail ao gestor agora")
+
+    def send_email(self, task):
+        pending = task.get("pending", "")
+        if not pending:
+            self._message("Esta tarefa não possui pendências registradas.")
+            return
+        subject = "Pendência de manutenção - " + task["machine"]
+        body = (
+            "Manutenção UOM Denso\n\n"
+            "Máquina: " + task["machine"] + "\n"
+            "Data programada: " + task["task_date"] + "\n"
+            "Horário: " + task["task_time"] + "\n"
+            "Atividade: " + task["activity"] + "\n"
+            "Conclusão registrada em: " + (task.get("completed_at") or "-") + "\n\n"
+            "PENDÊNCIA(S):\n" + pending
+        )
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+            activity = PythonActivity.mActivity
+            intent = Intent(Intent.ACTION_SENDTO)
+            intent.setData(Uri.parse("mailto:" + GESTOR_EMAIL))
+            intent.putExtra(Intent.EXTRA_SUBJECT, subject)
+            intent.putExtra(Intent.EXTRA_TEXT, body)
+            activity.startActivity(intent)
+        except Exception:
+            import webbrowser
+            url = "mailto:" + GESTOR_EMAIL + "?subject=" + quote(subject) + "&body=" + quote(body)
+            try:
+                webbrowser.open(url)
+            except Exception:
+                self._message("Não foi possível abrir o aplicativo de e-mail neste dispositivo.")
+
+    def _message(self, text):
+        Popup(title="Minhas Pendências",
+              content=Label(text=text, halign="center", valign="middle"),
+              size_hint=(.86, .30)).open()
+
+
+if __name__ == "__main__":
+    MinhasPendenciasApp().run()
