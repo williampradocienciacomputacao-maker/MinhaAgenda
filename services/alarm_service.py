@@ -23,7 +23,7 @@ String = autoclass("java.lang.String")
 DATA_DIR = str(service.getFilesDir().getAbsolutePath())
 DB = os.path.join(DATA_DIR, "minha_agenda.db")
 SONS = os.path.join(DATA_DIR, "sons")
-CHANNEL_ID = "minha_agenda_alarm"
+CHANNEL_ID = "minha_agenda_alarm_v2"
 NOTIFICATION_ID = 4242
 player = None
 ultimo_id = None
@@ -44,9 +44,20 @@ def abrir_banco():
 def criar_canal():
     manager = service.getSystemService(Context.NOTIFICATION_SERVICE)
     if BuildVersion.SDK_INT >= 26:
-        channel = NotificationChannel(CHANNEL_ID, "Alarmes da Minha Agenda", NotificationManager.IMPORTANCE_HIGH)
+        channel = NotificationChannel(
+            CHANNEL_ID,
+            "Alarmes da Minha Agenda",
+            NotificationManager.IMPORTANCE_HIGH
+        )
         channel.setDescription("Lembretes e alarmes dos compromissos")
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC)
+        channel.enableVibration(True)
+        channel.setVibrationPattern([0, 700, 300, 700, 300, 700])
+        # Canal novo (v2) para não herdar a configuração silenciosa anterior.
+        RingtoneManager = autoclass("android.media.RingtoneManager")
+        alarm_uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        attrs = AudioAttributes.Builder().setUsage(4).setContentType(4).build()
+        channel.setSound(alarm_uri, attrs)
         manager.createNotificationChannel(channel)
     return manager
 
@@ -63,15 +74,21 @@ def parar_som():
 def tocar_som(nome):
     global player
     parar_som()
-    if not nome:
-        return
-    caminho = os.path.join(SONS, os.path.basename(nome))
-    if not os.path.isfile(caminho):
-        return
     try:
         player = MediaPlayer()
-        player.setAudioAttributes(AudioAttributes.Builder().setUsage(4).setContentType(4).build())
-        player.setDataSource(caminho)
+        player.setAudioAttributes(
+            AudioAttributes.Builder().setUsage(4).setContentType(4).build()
+        )
+        caminho = os.path.join(SONS, os.path.basename(nome)) if nome else ""
+        if caminho and os.path.isfile(caminho):
+            player.setDataSource(caminho)
+        else:
+            # Som de segurança caso o arquivo escolhido não esteja disponível.
+            RingtoneManager = autoclass("android.media.RingtoneManager")
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            if uri is None:
+                uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            player.setDataSource(service, uri)
         player.setLooping(True)
         player.setVolume(1.0, 1.0)
         player.prepare()
@@ -98,6 +115,10 @@ def mostrar_notificacao(identificador, descricao):
     builder.setContentText(descricao)
     builder.setCategory(Notification.CATEGORY_ALARM)
     builder.setPriority(Notification.PRIORITY_MAX)
+    builder.setVisibility(Notification.VISIBILITY_PUBLIC)
+    if BuildVersion.SDK_INT < 26:
+        RingtoneManager = autoclass("android.media.RingtoneManager")
+        builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
     builder.setOngoing(True)
     builder.setAutoCancel(False)
     builder.setContentIntent(acao_pendente("abrir", identificador, 8000 + identificador))
