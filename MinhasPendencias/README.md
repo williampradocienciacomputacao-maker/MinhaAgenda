@@ -13,3 +13,6 @@ Aplicativo Android independente, em pasta própria, sem alterar o código da Min
 
 ## Compilação
 O workflow **Gerar APK Minhas Pendências** compila o APK no GitHub Actions. O arquivo é publicado como artefato `Minhas-Pendencias-APK`.
+
+
+Build: versão inicial enviada ao repositório; workflow dedicado configurado para compilar o APK em pushes desta pasta.
