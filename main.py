@@ -130,7 +130,13 @@ class MinhaAgenda(App):
         return self.tela
 
     def on_start(self):
-        # O serviço só inicia depois da resposta à permissão Android.
+        # Garante que o banco e as tabelas existam antes de iniciar o serviço.
+        try:
+            conexao = conectar()
+            conexao.close()
+        except Exception as erro:
+            print("Não foi possível preparar o banco de dados:", erro)
+
         self.solicitar_permissao_notificacao()
         Clock.schedule_interval(self.atualizar_painel_avisos, 1)
 
@@ -144,6 +150,8 @@ class MinhaAgenda(App):
             if versao >= 33:
                 from android.permissions import request_permissions, Permission
                 def resultado_permissao(permissoes, resultados):
+                    # O serviço de áudio também pode funcionar sem a permissão
+                    # de exibição; nesse caso o Android pode ocultar a notificação.
                     iniciar_servico_alarme()
                 request_permissions([Permission.POST_NOTIFICATIONS], resultado_permissao)
             else:
@@ -242,7 +250,18 @@ class MinhaAgenda(App):
         self._fase_pisca = False
         self.painel_avisos = BoxLayout(
             orientation="vertical", spacing=dp(5), padding=dp(8),
-            size_hint_y=None, height=dp(215)
+            size_hint_y=None, height=dp(235)
+        )
+        with self.painel_avisos.canvas.before:
+            self._painel_cor = Color(0, 0, 0, 0)
+            self._painel_fundo = RoundedRectangle(
+                pos=self.painel_avisos.pos,
+                size=self.painel_avisos.size,
+                radius=[dp(12)]
+            )
+        self.painel_avisos.bind(
+            pos=lambda widget, valor: setattr(self._painel_fundo, "pos", valor),
+            size=lambda widget, valor: setattr(self._painel_fundo, "size", valor)
         )
         self.tela.add_widget(self.painel_avisos)
         self.atualizar_painel_avisos()
@@ -293,6 +312,11 @@ class MinhaAgenda(App):
                 LIMIT 2
             """, (agora,))
             em_andamento = cursor.fetchall()
+            if em_andamento:
+                intensidade = 0.30 if self._fase_pisca else 0.16
+                self._painel_cor.rgba = (0.72, 0.02, 0.04, intensidade)
+            else:
+                self._painel_cor.rgba = (0, 0, 0, 0)
 
             cursor.execute("""
                 SELECT id, data, horario, descricao, aviso, alarme_ativo
