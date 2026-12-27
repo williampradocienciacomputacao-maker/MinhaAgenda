@@ -212,35 +212,67 @@ class MinhasPendenciasApp(App):
     def complete_dialog(self, task_id):
         with self._connect() as con:
             task = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
-        if not task:
-            return
-        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(12))
-        box.add_widget(self._label("CONFIRMAR CONCLUSÃO", dp(32), RED, "18sp", True))
-        box.add_widget(self._label("Máquina: " + task["machine"], dp(25)))
-        box.add_widget(self._label("Atividade: " + task["activity"], dp(44)))
-        box.add_widget(self._label("Registre abaixo qualquer serviço que ficou pendente. Se não houver, deixe em branco.", dp(48), MUTED, "13sp"))
-        pending = self._field("Descreva as pendências (opcional)", multiline=True, height=dp(105))
-        box.add_widget(pending)
+        if not task: return
+        box = BoxLayout(orientation="vertical", spacing=dp(7), padding=dp(12))
+        scroll = ScrollView()
+        form = BoxLayout(orientation="vertical", spacing=dp(7), size_hint_y=None)
+        form.bind(minimum_height=form.setter("height"))
+        form.add_widget(self._label("FECHAMENTO DA ATIVIDADE", dp(32), RED, "18sp", True))
+        form.add_widget(self._label("Máquina: " + task["machine"], dp(25)))
+        form.add_widget(self._label("Atividade: " + task["activity"], dp(42)))
+        now = datetime.now()
+        start_date = self._field("Data de início (DD/MM/AAAA)", task["task_date"] or now.strftime("%d/%m/%Y"))
+        start_time = self._field("Hora de início (HH:MM)", task["task_time"] or now.strftime("%H:%M"))
+        form.add_widget(self._label("Data e hora de início", dp(24), MUTED, "13sp", True))
+        form.add_widget(start_date); form.add_widget(start_time)
+        team = []
+        for n in range(1, 4):
+            form.add_widget(self._label("Manutentor %d (opcional)" % n, dp(24), RED, "14sp", True))
+            ident = self._field("Matrícula", task["maint%d_id" % n] or "")
+            name = self._field("Nome do manutentor", task["maint%d_name" % n] or "")
+            form.add_widget(ident); form.add_widget(name); team.append((ident, name))
+        form.add_widget(self._label("Peças utilizadas — código e descrição (uma por linha)", dp(40), RED, "14sp", True))
+        parts = self._field("Código | Descrição da peça", task["parts"] or "", multiline=True, height=dp(90))
+        form.add_widget(parts)
+        form.add_widget(self._label("Pendências (deixe em branco se tudo foi concluído)", dp(40), MUTED, "13sp"))
+        pending = self._field("Descreva as pendências (opcional)", task["pending"] or "", multiline=True, height=dp(85))
+        form.add_widget(pending)
         send_now = {"value": False}
-        toggle = self._button("☐ Enviar e-mail ao gestor agora", lambda *_: self._toggle_email(toggle, send_now), DARK_RED, dp(44))
-        box.add_widget(toggle)
+        toggle = self._button("☐ Enviar e-mail ao gestor agora", lambda *_: self._toggle_email(toggle, send_now), DARK_RED, dp(42))
+        form.add_widget(toggle)
+        scroll.add_widget(form); box.add_widget(scroll)
         actions = GridLayout(cols=2, spacing=dp(8), size_hint_y=None, height=dp(46))
-        popup = Popup(title="Finalizar atividade", content=box, size_hint=(.94, .82), auto_dismiss=False)
+        popup = Popup(title="Finalizar atividade", content=box, size_hint=(.95, .92), auto_dismiss=False)
         actions.add_widget(self._button("CANCELAR", lambda *_: popup.dismiss(), MUTED, dp(44)))
         def confirm(*_):
-            text = pending.text.strip()
+            sd, st = start_date.text.strip(), start_time.text.strip()
+            try:
+                datetime.strptime(sd, "%d/%m/%Y"); datetime.strptime(st, "%H:%M")
+            except ValueError:
+                self._message("Use data DD/MM/AAAA e hora HH:MM para o início.")
+                return
+            for ident, name in team:
+                if bool(ident.text.strip()) != bool(name.text.strip()):
+                    self._message("Preencha matrícula e nome juntos para cada manutentor.")
+                    return
+            finished = datetime.now().strftime("%d/%m/%Y %H:%M")
+            members = [(x.text.strip(), y.text.strip()) for x, y in team]
             with self._connect() as con:
-                con.execute("UPDATE tasks SET status='concluida', pending=?, completed_at=? WHERE id=?",
-                            (text, datetime.now().strftime("%d/%m/%Y %H:%M:%S"), task_id))
+                con.execute("""UPDATE tasks SET status='concluida', pending=?, completed_at=?,
+                    start_date=?, start_time=?, maint1_id=?, maint1_name=?, maint2_id=?,
+                    maint2_name=?, maint3_id=?, maint3_name=?, parts=? WHERE id=?""",
+                    (pending.text.strip(), finished, sd, st, members[0][0], members[0][1],
+                     members[1][0], members[1][1], members[2][0], members[2][1],
+                     parts.text.strip(), task_id))
                 updated = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
                 task_data = dict(updated)
-            popup.dismiss()
-            self.show_list("concluidas")
-            if text and send_now["value"]:
-                self.send_email(task_data)
-        actions.add_widget(self._button("CONFIRMAR CONCLUSÃO", confirm, GREEN, dp(44)))
-        box.add_widget(actions)
-        popup.open()
+            popup.dismiss(); self.show_list("concluidas")
+            if pending.text.strip() and send_now["value"]: self.send_email(task_data)
+        actions.add_widget(self._button("CONFIRMAR FECHAMENTO", confirm, GREEN, dp(44)))
+        box.add_widget(actions); popup.open()
+
+    def export_dialog(self, *_):
+        self._message("A exportação em TXT, Excel e PDF será disponibilizada após validar a compatibilidade dos três formatos com o Android.")
 
     def _toggle_email(self, button, state):
         state["value"] = not state["value"]
