@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime
 
 from kivy.app import App
+from kivy.clock import Clock
 from kivy.metrics import dp, sp
 from kivy.core.window import Window
 from kivy.uix.boxlayout import BoxLayout
@@ -127,6 +128,7 @@ class MinhaAgenda(App):
         # Inicia o servico quando a Activity Android ja esta disponivel.
         self.solicitar_permissao_notificacao()
         iniciar_servico_alarme()
+        Clock.schedule_interval(self.atualizar_painel_avisos, 2)
 
     def solicitar_permissao_notificacao(self):
         try:
@@ -223,6 +225,14 @@ class MinhaAgenda(App):
         )
         self.tela.add_widget(subtitulo)
 
+        # Painel de avisos dentro do aplicativo (independente da notificacao Android).
+        self.painel_avisos = BoxLayout(
+            orientation="vertical", spacing=dp(5), padding=dp(8),
+            size_hint_y=None, height=dp(170)
+        )
+        self.tela.add_widget(self.painel_avisos)
+        self.atualizar_painel_avisos()
+
         self.tela.add_widget(
             self.botao("+  NOVO COMPROMISSO", self.mostrar_cadastro)
         )
@@ -250,6 +260,82 @@ class MinhaAgenda(App):
                 height=dp(30)
             )
         )
+
+    def atualizar_painel_avisos(self, *args):
+        painel = getattr(self, "painel_avisos", None)
+        if painel is None or painel.parent is None:
+            return
+        painel.clear_widgets()
+        try:
+            conexao = conectar()
+            cursor = conexao.cursor()
+            cursor.execute("""
+                SELECT id, data, horario, descricao, aviso, alarme_ativo
+                FROM compromissos
+                WHERE (avisado=0 OR alarme_ativo=1)
+                ORDER BY CASE WHEN alarme_ativo=1 THEN 0 ELSE 1 END, aviso
+                LIMIT 4
+            """)
+            registros = cursor.fetchall()
+            conexao.close()
+            ativos = [r for r in registros if r[5] == 1]
+            if ativos:
+                for ident, data, horario, descricao, aviso, ativo in ativos:
+                    painel.add_widget(Label(
+                        text=f"🔔 ALARME ATIVO: {descricao}",
+                        color=(1, 0.75, 0.35, 1), font_size=sp(14),
+                        size_hint_y=None, height=dp(28)
+                    ))
+                    botoes = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(5))
+                    botoes.add_widget(self.botao("PARAR", lambda btn, i=ident: self.acao_alarme_tela(i, "parar"), (0.65, 0.16, 0.20, 1)))
+                    botoes.add_widget(self.botao("ADIAR 5 MIN", lambda btn, i=ident: self.acao_alarme_tela(i, "adiar5"), (0.16, 0.35, 0.60, 1)))
+                    botoes.add_widget(self.botao("ADIAR 10 MIN", lambda btn, i=ident: self.acao_alarme_tela(i, "adiar10"), (0.16, 0.35, 0.60, 1)))
+                    painel.add_widget(botoes)
+            else:
+                painel.add_widget(Label(
+                    text="PRÓXIMOS AVISOS",
+                    color=(0.65, 0.82, 1, 1), bold=True,
+                    font_size=sp(14), size_hint_y=None, height=dp(26)
+                ))
+                pendentes = [r for r in registros if r[5] == 0]
+                if not pendentes:
+                    painel.add_widget(Label(
+                        text="Nenhum aviso pendente.",
+                        color=(0.75, 0.80, 0.88, 1), font_size=sp(13)
+                    ))
+                for ident, data, horario, descricao, aviso, ativo in pendentes[:3]:
+                    painel.add_widget(Label(
+                        text=f"{aviso}  •  {descricao}",
+                        color=(0.90, 0.94, 1, 1), font_size=sp(12),
+                        size_hint_y=None, height=dp(25)
+                    ))
+        except Exception as erro:
+            painel.add_widget(Label(
+                text="Não foi possível carregar os avisos.",
+                color=(1, 0.5, 0.5, 1), font_size=sp(12)
+            ))
+            print("Erro no painel de avisos:", erro)
+
+    def acao_alarme_tela(self, identificador, acao):
+        conexao = conectar()
+        cursor = conexao.cursor()
+        if acao == "parar":
+            cursor.execute(
+                "UPDATE compromissos SET alarme_ativo=0, avisado=1 WHERE id=?",
+                (identificador,)
+            )
+        else:
+            from datetime import timedelta
+            minutos = 5 if acao == "adiar5" else 10
+            novo_aviso = datetime.now() + timedelta(minutes=minutos)
+            cursor.execute(
+                "UPDATE compromissos SET aviso=?, avisado=0, alarme_ativo=0 WHERE id=?",
+                (novo_aviso.strftime("%Y-%m-%d %H:%M"), identificador)
+            )
+        conexao.commit()
+        conexao.close()
+        self.atualizar_painel_avisos()
+        self.mensagem("Alarme parado." if acao == "parar" else f"Alarme adiado por {minutos} minutos.")
 
     def mostrar_cadastro(self, *args):
         self.limpar()
