@@ -148,7 +148,11 @@ def mostrar_notificacao(identificador, descricao):
     builder.setOnlyAlertOnce(True)
     builder.setOngoing(True)
     builder.setAutoCancel(False)
-    builder.setContentIntent(acao_pendente("abrir", identificador, 8000 + identificador))
+    intent_tela_cheia = acao_pendente("abrir", identificador, 8000 + identificador)
+    # Android apresenta esta Activity por cima do bloqueio quando a permissão
+    # de tela cheia está habilitada pelo usuário.
+    builder.setFullScreenIntent(intent_tela_cheia, True)
+    builder.setContentIntent(intent_tela_cheia)
     builder.addAction(0, String("PARAR"), acao_pendente("parar", identificador, 9000 + identificador))
     builder.addAction(0, String("ADIAR 5 MIN"), acao_pendente("adiar5", identificador, 10000 + identificador))
     builder.addAction(0, String("ADIAR 10 MIN"), acao_pendente("adiar10", identificador, 11000 + identificador))
