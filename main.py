@@ -227,7 +227,6 @@ class MinhaAgenda(App):
 
         # Espaço superior para posicionar o título um pouco mais abaixo.
         self.tela.add_widget(Label(text="", size_hint_y=None, height=dp(24)))
-        self.tela.add_widget(self.titulo("MINHA AGENDA", 28))
 
         subtitulo = Label(
             text="Organize seus compromissos",
