@@ -1,4 +1,5 @@
 name: Gerar APK Minhas Pendências
+# Workflow separado da compilação do aplicativo Minha Agenda.
 
 on:
   workflow_dispatch:
