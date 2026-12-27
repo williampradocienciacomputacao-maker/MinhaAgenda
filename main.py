@@ -2,7 +2,8 @@
 import os
 import shutil
 import sqlite3
-from datetime import datetime
+import calendar
+from datetime import datetime, timedelta
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -91,9 +92,11 @@ def conectar():
         cursor.execute("ALTER TABLE compromissos ADD COLUMN som TEXT")
 
     if "alarme_ativo" not in colunas:
-        cursor.execute(
-            "ALTER TABLE compromissos ADD COLUMN alarme_ativo INTEGER DEFAULT 1"
-        )
+        cursor.execute("ALTER TABLE compromissos ADD COLUMN alarme_ativo INTEGER DEFAULT 1")
+    if "repeticao" not in colunas:
+        cursor.execute("ALTER TABLE compromissos ADD COLUMN repeticao TEXT DEFAULT 'nenhuma'")
+    if "intervalo_dias" not in colunas:
+        cursor.execute("ALTER TABLE compromissos ADD COLUMN intervalo_dias INTEGER DEFAULT 0")
 
     # Registros antigos futuros nao podem disparar imediatamente.
     agora = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -113,6 +116,44 @@ def listar_sons():
         arquivo for arquivo in os.listdir(PASTA_SONS)
         if arquivo.lower().endswith((".mp3", ".wav", ".ogg"))
     ]
+
+
+
+def avancar_recorrencia(cursor, identificador):
+    cursor.execute("SELECT data, horario, aviso, repeticao, intervalo_dias FROM compromissos WHERE id=?", (identificador,))
+    registro = cursor.fetchone()
+    if not registro:
+        return False
+    data, horario, aviso, repeticao, intervalo_dias = registro
+    if repeticao in (None, "", "nenhuma"):
+        cursor.execute("UPDATE compromissos SET alarme_ativo=0, avisado=1 WHERE id=?", (identificador,))
+        return False
+    atual = datetime.strptime(data, "%Y-%m-%d").date()
+    if repeticao == "diaria":
+        proxima = atual + timedelta(days=1)
+    elif repeticao == "semanal":
+        proxima = atual + timedelta(days=7)
+    elif repeticao == "mensal":
+        ano, mes = atual.year, atual.month + 1
+        if mes > 12: ano, mes = ano + 1, 1
+        proxima = atual.replace(year=ano, month=mes, day=min(atual.day, calendar.monthrange(ano, mes)[1]))
+    elif repeticao == "anual":
+        ano = atual.year + 1
+        proxima = atual.replace(year=ano, day=min(atual.day, calendar.monthrange(ano, atual.month)[1]))
+    elif repeticao == "personalizada" and int(intervalo_dias or 0) > 0:
+        proxima = atual + timedelta(days=int(intervalo_dias))
+    else:
+        cursor.execute("UPDATE compromissos SET alarme_ativo=0, avisado=1 WHERE id=?", (identificador,))
+        return False
+    momento = datetime.strptime(data + " " + horario, "%Y-%m-%d %H:%M")
+    momento_aviso = datetime.strptime(aviso, "%Y-%m-%d %H:%M")
+    antecedencia = max(timedelta(0), momento - momento_aviso)
+    novo_momento = datetime.combine(proxima, datetime.strptime(horario, "%H:%M").time())
+    novo_aviso = novo_momento - antecedencia
+    cursor.execute("""UPDATE compromissos
+        SET data=?, aviso=?, avisado=0, alarme_ativo=0, confirmado=0 WHERE id=?""",
+        (proxima.strftime("%Y-%m-%d"), novo_aviso.strftime("%Y-%m-%d %H:%M"), identificador))
+    return True
 
 
 class MinhaAgenda(App):
@@ -174,7 +215,7 @@ class MinhaAgenda(App):
                     conexao = conectar()
                     cursor = conexao.cursor()
                     if acao == "parar":
-                        cursor.execute("UPDATE compromissos SET alarme_ativo=0, avisado=1 WHERE id=?", (identificador,))
+                        avancar_recorrencia(cursor, identificador)
                     elif acao in ("adiar5", "adiar10"):
                         from datetime import timedelta
                         minutos = 5 if acao == "adiar5" else 10
@@ -382,7 +423,8 @@ class MinhaAgenda(App):
     def confirmar_compromisso(self, identificador):
         conexao = conectar()
         cursor = conexao.cursor()
-        cursor.execute("UPDATE compromissos SET confirmado=1 WHERE id=?", (identificador,))
+        if not avancar_recorrencia(cursor, identificador):
+            cursor.execute("UPDATE compromissos SET confirmado=1 WHERE id=?", (identificador,))
         conexao.commit()
         conexao.close()
         self.atualizar_painel_avisos()
@@ -392,10 +434,7 @@ class MinhaAgenda(App):
         conexao = conectar()
         cursor = conexao.cursor()
         if acao == "parar":
-            cursor.execute(
-                "UPDATE compromissos SET alarme_ativo=0, avisado=1 WHERE id=?",
-                (identificador,)
-            )
+            avancar_recorrencia(cursor, identificador)
         else:
             from datetime import timedelta
             minutos = 5 if acao == "adiar5" else 10
@@ -414,16 +453,15 @@ class MinhaAgenda(App):
         self.tela.add_widget(self.titulo("NOVO COMPROMISSO"))
 
         self.descricao = self.campo("Descrição do compromisso")
-        self.data = self.campo("Data: AAAA-MM-DD")
+        self.data = self.campo("Data: DD/MM/AAAA")
         self.horario = self.campo("Horário: HH:MM")
-        self.aviso = self.campo("Aviso: AAAA-MM-DD HH:MM")
-
-        for campo in (
-            self.descricao, self.data,
-            self.horario, self.aviso
-        ):
+        self.aviso = self.campo("Aviso: DD/MM/AAAA HH:MM")
+        for campo in (self.descricao, self.data, self.horario, self.aviso):
             self.tela.add_widget(campo)
-
+        self.repeticao_atual = "nenhuma"
+        self.intervalo_repeticao = self.campo("Intervalo em dias (somente personalizado)")
+        self.tela.add_widget(self.botao("REPETIÇÃO: NÃO REPETIR", self.escolher_repeticao, (0.16, 0.22, 0.32, 1)))
+        self.tela.add_widget(self.intervalo_repeticao)
         self.som_atual = ""
         sons = listar_sons()
 
@@ -453,6 +491,26 @@ class MinhaAgenda(App):
             self.botao("VOLTAR", self.mostrar_inicio,
                        (0.30, 0.34, 0.42, 1))
         )
+
+
+    def escolher_repeticao(self, *args):
+        opcoes = [("Não repetir", "nenhuma"), ("Diariamente", "diaria"),
+                  ("Semanalmente", "semanal"), ("Mensalmente", "mensal"),
+                  ("Anualmente", "anual"), ("A cada quantidade de dias", "personalizada")]
+        conteudo = BoxLayout(orientation="vertical", spacing=dp(5), padding=dp(8))
+        popup = Popup(title="Repetição do compromisso", content=conteudo, size_hint=(0.9, 0.75))
+        for rotulo, valor in opcoes:
+            btn = Button(text=rotulo, size_hint_y=None, height=dp(48))
+            def selecionar(instancia, v=valor, nome=rotulo):
+                self.repeticao_atual = v
+                popup.dismiss()
+                for widget in self.tela.children:
+                    if isinstance(widget, Button) and widget.text.startswith("REPETIÇÃO:"):
+                        widget.text = "REPETIÇÃO: " + nome.upper()
+                        break
+            btn.bind(on_release=selecionar)
+            conteudo.add_widget(btn)
+        popup.open()
 
     def escolher_som(self, *args):
         sons = listar_sons()
@@ -497,21 +555,26 @@ class MinhaAgenda(App):
         aviso = self.aviso.text.strip()
 
         try:
-            datetime.strptime(data, "%Y-%m-%d")
+            data_iso = datetime.strptime(data, "%d/%m/%Y").strftime("%Y-%m-%d")
             datetime.strptime(horario, "%H:%M")
-            datetime.strptime(aviso, "%Y-%m-%d %H:%M")
-
+            aviso_dt = datetime.strptime(aviso, "%d/%m/%Y %H:%M")
+            compromisso_dt = datetime.strptime(data_iso + " " + horario, "%Y-%m-%d %H:%M")
+            if aviso_dt > compromisso_dt:
+                raise ValueError("O aviso não pode ser posterior ao compromisso.")
             if not descricao:
                 raise ValueError("Informe a descrição.")
-
+            intervalo = 0
+            if self.repeticao_atual == "personalizada":
+                intervalo = int(self.intervalo_repeticao.text.strip())
+                if intervalo < 1:
+                    raise ValueError("Informe um intervalo de dias maior que zero.")
+            aviso_iso = aviso_dt.strftime("%Y-%m-%d %H:%M")
             conexao = conectar()
             cursor = conexao.cursor()
-
-            cursor.execute("""
-                INSERT INTO compromissos
-                (data, horario, descricao, aviso, avisado, som, alarme_ativo)
-                VALUES (?, ?, ?, ?, 0, ?, 0)
-            """, (data, horario, descricao, aviso, self.som_atual))
+            cursor.execute("""INSERT INTO compromissos
+                (data, horario, descricao, aviso, avisado, som, alarme_ativo, repeticao, intervalo_dias)
+                VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)""",
+                (data_iso, horario, descricao, aviso_iso, self.som_atual, self.repeticao_atual, intervalo))
 
             conexao.commit()
             conexao.close()
