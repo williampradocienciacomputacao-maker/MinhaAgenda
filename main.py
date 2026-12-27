@@ -416,12 +416,6 @@ class MinhaAgenda(App):
                 LIMIT 2
             """, (agora,))
             em_andamento = cursor.fetchall()
-            if em_andamento:
-                intensidade = 0.30 if self._fase_pisca else 0.16
-                self._painel_cor.rgba = (0.72, 0.02, 0.04, intensidade)
-            else:
-                self._painel_cor.rgba = (0, 0, 0, 0)
-
             cursor.execute("""
                 SELECT id, data, horario, descricao, aviso, alarme_ativo
                 FROM compromissos
@@ -432,11 +426,19 @@ class MinhaAgenda(App):
             registros = cursor.fetchall()
             conexao.close()
 
+            # O destaque vermelho depende exclusivamente do aviso disparado,
+            # nunca do horário de início do compromisso.
+            ativos = [r for r in registros if r[5] == 1]
+            if ativos:
+                intensidade = 0.34 if self._fase_pisca else 0.12
+                self._painel_cor.rgba = (0.85, 0.01, 0.03, intensidade)
+            else:
+                self._painel_cor.rgba = (0, 0, 0, 0)
+
             for ident, data, horario, descricao in em_andamento:
-                cor = (1, 0.12, 0.12, 1) if self._fase_pisca else (0.48, 0.03, 0.05, 1)
                 painel.add_widget(Label(
                     text="● COMPROMISSO EM ANDAMENTO: " + descricao,
-                    color=cor, bold=True, font_size=sp(14),
+                    color=(0.75, 0.84, 1, 1), bold=True, font_size=sp(14),
                     size_hint_y=None, height=dp(30)
                 ))
                 painel.add_widget(self.botao(
@@ -445,7 +447,6 @@ class MinhaAgenda(App):
                     (0.12, 0.48, 0.27, 1)
                 ))
 
-            ativos = [r for r in registros if r[5] == 1]
             if ativos:
                 for ident, data, horario, descricao, aviso, ativo in ativos:
                     painel.add_widget(Label(
