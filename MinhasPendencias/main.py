@@ -6,6 +6,7 @@ import csv
 import zipfile
 from xml.sax.saxutils import escape
 from urllib.parse import quote
+from firebase_sync import FirebaseSync, FirebaseError
 
 from kivy.app import App
 from kivy.metrics import dp
@@ -35,6 +36,7 @@ class MinhasPendenciasApp(App):
         Window.clearcolor = LIGHT
         self.db_path = os.path.join(self.user_data_dir, "minhas_pendencias.db")
         self._init_db()
+        self.firebase = FirebaseSync(self.user_data_dir)
         self.current_view = "abertas"
 
         self.root_box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(10))
@@ -57,8 +59,42 @@ class MinhasPendenciasApp(App):
 
         self.content = BoxLayout(orientation="vertical", spacing=dp(8))
         self.root_box.add_widget(self.content)
-        self.show_form()
+        if self.firebase.role:
+            self.show_form()
+        else:
+            self.show_login()
         return self.root_box
+
+    def show_login(self):
+        self.content.clear_widgets()
+        panel = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(18))
+        panel.add_widget(self._label("ACESSO AO MINHAS PENDÊNCIAS", dp(42), RED, "18sp", True))
+        panel.add_widget(self._label("Entre com uma das contas autorizadas no Firebase.", dp(48), MUTED, "13sp"))
+        self.login_email = self._field("E-mail cadastrado no Firebase")
+        self.login_password = self._field("Senha", height=dp(48))
+        self.login_password.password = True
+        panel.add_widget(self.login_email)
+        panel.add_widget(self.login_password)
+        panel.add_widget(self._button("ENTRAR", self._do_login, GREEN, dp(52)))
+        panel.add_widget(self._label("A senha é usada somente para autenticar. Não é salva no aplicativo.", dp(42), MUTED, "12sp"))
+        self.content.add_widget(panel)
+
+    def _do_login(self, *_):
+        email = self.login_email.text.strip()
+        password = self.login_password.text
+        if not email or not password:
+            self._message("Informe e-mail e senha.")
+            return
+        try:
+            role = self.firebase.login(email, password)
+            self.login_password.text = ""
+            self.show_form()
+            perfil = "Administrador" if role == "admin" else "Manutentores"
+            self._message("Login realizado. Perfil: " + perfil)
+        except FirebaseError as exc:
+            self._message("Não foi possível entrar: " + str(exc))
+        except Exception as exc:
+            self._message("Erro inesperado no login: " + str(exc))
 
     def _connect(self):
         conn = sqlite3.connect(self.db_path)
@@ -114,18 +150,32 @@ class MinhasPendenciasApp(App):
         return field
 
     def _nav(self):
-        bar = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(96))
+        bar = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(144))
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN))
         bar.add_widget(self._button("Relatórios", lambda *_: self.show_reports(), DARK_RED))
+        perfil = "Administrador" if self.firebase.role == "admin" else "Manutentores"
+        bar.add_widget(self._button("Conta: " + perfil, lambda *_: self._account_menu(), MUTED))
+        bar.add_widget(self._button("Sair", lambda *_: self._logout(), DARK_RED))
         return bar
+
+    def _account_menu(self):
+        self._message("Conta autenticada: " + self.firebase.email + "\\nPerfil: " +
+                      ("Administrador" if self.firebase.role == "admin" else "Manutentores"))
+
+    def _logout(self):
+        self.firebase.logout()
+        self.show_login()
 
     def _prepare_content(self):
         self.content.clear_widgets()
         self.content.add_widget(self._nav())
 
     def show_form(self):
+        if not self.firebase.role:
+            self.show_login()
+            return
         self.current_view = "form"
         self._prepare_content()
         scroll = ScrollView()
@@ -170,6 +220,9 @@ class MinhasPendenciasApp(App):
         self.show_list("abertas")
 
     def show_list(self, view):
+        if not self.firebase.role:
+            self.show_login()
+            return
         self.current_view = view
         self._prepare_content()
         title = "ATIVIDADES EM ABERTO" if view == "abertas" else "TAREFAS CONCLUÍDAS"
@@ -220,6 +273,9 @@ class MinhasPendenciasApp(App):
         self.content.add_widget(scroll)
 
     def show_reports(self):
+        if not self.firebase.role:
+            self.show_login()
+            return
         self._prepare_content()
         self.content.add_widget(self._label("RELATORIOS", dp(34), RED, "18sp", True))
         scroll = ScrollView()
