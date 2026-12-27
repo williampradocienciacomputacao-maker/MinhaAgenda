@@ -214,6 +214,9 @@ class MinhaAgenda(App):
         except Exception as erro:
             print("Não foi possível preparar o banco de dados:", erro)
 
+        # Aplica as flags da tela bloqueada já na inicialização da Activity.
+        # O alarme pode ter aberto o app por Full Screen Intent com o aparelho bloqueado.
+        self.ajustar_tela_bloqueada()
         self.solicitar_permissao_notificacao()
         self.verificar_permissao_tela_cheia()
         self._agendar_atualizacao_painel()
