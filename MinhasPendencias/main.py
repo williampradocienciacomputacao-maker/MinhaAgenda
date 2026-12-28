@@ -240,8 +240,8 @@ class MinhasPendenciasApp(App):
 
     def _nav(self):
         # Três linhas de botões com altura compatível com a grade: evita sobreposição.
-        nav = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None, height=dp(154))
-        bar = GridLayout(cols=2, spacing=dp(4), size_hint_y=None, height=dp(108))
+        nav = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None, height=dp(156))
+        bar = GridLayout(cols=2, spacing=dp(4), size_hint_y=None, height=dp(110))
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED, dp(34)))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED, dp(34)))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN, dp(34)))
@@ -687,4 +687,3 @@ class MinhasPendenciasApp(App):
 
 
 if __name__ == "__main__":
-    MinhasPendenciasApp().run()
