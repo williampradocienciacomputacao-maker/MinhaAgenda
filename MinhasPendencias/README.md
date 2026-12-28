@@ -16,9 +16,10 @@ Aplicativo Android independente, em pasta própria, sem alterar o código da Min
 ## Relatórios
 - Filtros opcionais por máquina, período e matrícula/nome do manutentor.
 - Exportação de todos os registros em PDF, planilha Excel (.xlsx) e CSV.
-- Botão **Abrir pasta de relatórios**, que chama o seletor de pastas do Android e tenta iniciar na localização dos arquivos exportados.
+- Botão **Abrir pasta de relatórios**, que tenta abrir diretamente a pasta pública de relatórios no gerenciador de arquivos do Android.
 - Os relatórios incluem status, máquina, atividade, datas e horários, até três manutentores, peças utilizadas e pendências.
-- No Android, os arquivos são gravados em Documents/MinhasPendencias_Relatorios dentro do armazenamento externo específico do aplicativo. O botão de acesso abre o seletor de pastas do sistema e solicita a localização dessa pasta; as versões recentes do Android podem restringir a navegação em Android/data por segurança. Em outros ambientes, os arquivos são gravados na pasta Documents dentro dos dados do aplicativo.
+- No Android 10 ou superior, os arquivos são publicados pelo MediaStore diretamente em **Downloads/MinhasPendencias_Relatorios**, sem depender do acesso restrito a Android/data. Em versões anteriores, é usada a pasta pública Downloads.
+- A exportação individual e a exportação conjunta (PDF + Excel + CSV) exibem confirmação com os nomes dos arquivos salvos.
 
 ## Compilação
 O workflow **Gerar APK Minhas Pendências** compila o APK no GitHub Actions. O arquivo é publicado como artefato `Minhas-Pendencias-APK`.
