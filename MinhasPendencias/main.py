@@ -463,7 +463,10 @@ class MinhasPendenciasApp(App):
             values.put("_display_name", filename)
             values.put("mime_type", mime_type)
             values.put("relative_path", "Download")
-            values.put("is_pending", 1)
+            # ContentValues possui várias sobrecargas de put; tipar Integer evita
+            # ambiguidade do Pyjnius ao chamar a API Java no Android.
+            JavaInteger = autoclass("java.lang.Integer")
+            values.put("is_pending", JavaInteger(1))
             resolver = activity.getContentResolver()
             uri = resolver.insert(Downloads.EXTERNAL_CONTENT_URI, values)
             if uri is None: raise RuntimeError("Android não criou o arquivo em Downloads.")
@@ -481,7 +484,7 @@ class MinhasPendenciasApp(App):
                 if inp is not None: inp.close()
                 if out is not None: out.close()
             ready = ContentValues()
-            ready.put("is_pending", 0)
+            ready.put("is_pending", JavaInteger(0))
             resolver.update(uri, ready, None, None)
             return str(uri.toString())
         Environment = autoclass("android.os.Environment")
