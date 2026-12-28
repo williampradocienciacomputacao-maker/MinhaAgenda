@@ -392,13 +392,13 @@ class MinhasPendenciasApp(App):
         self.content.add_widget(scroll)
 
     def open_reports_folder(self, *_):
-        """Abre a pasta pública Downloads/MinhasPendencias_Relatorios."""
+        """Abre a pasta pública Download."""
         try:
             from jnius import autoclass
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
             Intent = autoclass("android.content.Intent")
             Uri = autoclass("android.net.Uri")
-            folder_uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FMinhasPendencias_Relatorios")
+            folder_uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload")
             intent = Intent(Intent.ACTION_VIEW)
             intent.setDataAndType(folder_uri, "vnd.android.document/directory")
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -411,7 +411,7 @@ class MinhasPendenciasApp(App):
                 fallback.putExtra("android.provider.extra.INITIAL_URI", folder_uri)
                 activity.startActivityForResult(fallback, 4102)
         except Exception as exc:
-            self._message("Não foi possível abrir Downloads. Os relatórios são salvos em Downloads/MinhasPendencias_Relatorios. " + str(exc))
+            self._message("Não foi possível abrir Downloads. Os relatórios são salvos em Download. " + str(exc))
 
     def _report_rows(self):
         start, end = self.report_start.text.strip(), self.report_end.text.strip()
@@ -461,7 +461,7 @@ class MinhasPendenciasApp(App):
             values = ContentValues()
             values.put("_display_name", filename)
             values.put("mime_type", mime_type)
-            values.put("relative_path", "Download/MinhasPendencias_Relatorios")
+            values.put("relative_path", "Download")
             values.put("is_pending", 1)
             resolver = activity.getContentResolver()
             uri = resolver.insert(Downloads.EXTERNAL_CONTENT_URI, values)
@@ -487,8 +487,8 @@ class MinhasPendenciasApp(App):
         File = autoclass("java.io.File")
         import shutil
         base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        folder = File(base, "MinhasPendencias_Relatorios")
-        if not folder.exists() and not folder.mkdirs(): raise RuntimeError("Não foi possível criar Downloads.")
+        folder = base
+        if not folder.exists(): raise RuntimeError("A pasta Download não está disponível.")
         destination = os.path.join(str(folder.getAbsolutePath()), filename)
         shutil.copyfile(source_path, destination)
         return destination
@@ -552,7 +552,7 @@ class MinhasPendenciasApp(App):
             elif kind == "xlsx": self._write_excel(temp_path, rows)
             else: self._write_csv(temp_path, rows)
             self._publish_report_to_downloads(temp_path, filename, mime)
-            self._message("Relatório salvo em Downloads/MinhasPendencias_Relatorios.\\nArquivo: " + filename)
+            self._message("Relatório salvo em Download.\\nArquivo: " + filename)
         except Exception as exc:
             self._message("Erro ao salvar relatório em Downloads: " + str(exc))
 
@@ -573,7 +573,7 @@ class MinhasPendenciasApp(App):
                 writer(temp_path, rows)
                 self._publish_report_to_downloads(temp_path, filename, mime)
                 saved.append(filename)
-            self._message("Relatórios salvos em Downloads/MinhasPendencias_Relatorios:\\n" + "\\n".join(saved))
+            self._message("Relatórios salvos em Download:\\n" + "\\n".join(saved))
         except Exception as exc:
             self._message("Erro ao salvar relatórios em Downloads: " + str(exc))
 
