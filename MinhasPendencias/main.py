@@ -239,7 +239,8 @@ class MinhasPendenciasApp(App):
         return field
 
     def _nav(self):
-        bar = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(168))
+        nav = BoxLayout(orientation="vertical", spacing=dp(6), size_hint_y=None, height=dp(174))
+        bar = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(126))
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN))
@@ -247,8 +248,12 @@ class MinhasPendenciasApp(App):
         perfil = "Administrador" if self.firebase.role == "admin" else "Manutentores"
         bar.add_widget(self._button("Conta: " + perfil, lambda *_: self._account_menu(), MUTED))
         bar.add_widget(self._button("Sincronizar nuvem", self._start_sync, GREEN))
-        bar.add_widget(self._button("Sair", lambda *_: self._logout(), DARK_RED))
-        return bar
+        nav.add_widget(bar)
+        sair_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42))
+        sair_row.add_widget(self._button("Sair", lambda *_: self._logout(), DARK_RED, dp(40)))
+        sair_row.add_widget(BoxLayout())
+        nav.add_widget(sair_row)
+        return nav
 
     def _account_menu(self):
         self._message("Conta autenticada: " + self.firebase.email + "\\nPerfil: " +
@@ -387,34 +392,26 @@ class MinhasPendenciasApp(App):
         self.content.add_widget(scroll)
 
     def open_reports_folder(self, *_):
-        """Abre o seletor de pastas do Android na localização dos relatórios."""
+        """Abre a pasta pública Downloads/MinhasPendencias_Relatorios."""
         try:
-            self._report_folder()
             from jnius import autoclass
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
             Intent = autoclass("android.content.Intent")
-            DocumentsContract = autoclass("android.provider.DocumentsContract")
-            Build = autoclass("android.os.Build")
-
-            activity = PythonActivity.mActivity
-            intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            Uri = autoclass("android.net.Uri")
+            folder_uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FMinhasPendencias_Relatorios")
+            intent = Intent(Intent.ACTION_VIEW)
+            intent.setDataAndType(folder_uri, "vnd.android.document/directory")
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-
-            # Android 8+ permite posicionar o seletor inicialmente na pasta.
-            package_name = str(activity.getPackageName())
-            relative_path = "Android/data/" + package_name + "/files/Documents/MinhasPendencias_Relatorios"
-            initial_uri = DocumentsContract.buildDocumentUri(
-                "com.android.externalstorage.documents",
-                "primary:" + relative_path
-            )
-            if int(Build.VERSION.SDK_INT) >= 26:
-                intent.putExtra("android.provider.extra.INITIAL_URI", initial_uri)
-
-            activity.startActivityForResult(intent, 4102)
+            try:
+                activity.startActivity(intent)
+            except Exception:
+                fallback = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                fallback.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                fallback.putExtra("android.provider.extra.INITIAL_URI", folder_uri)
+                activity.startActivityForResult(fallback, 4102)
         except Exception as exc:
-            self._message("Não foi possível abrir o seletor de pastas do Android: " + str(exc))
+            self._message("Não foi possível abrir Downloads. Os relatórios são salvos em Downloads/MinhasPendencias_Relatorios. " + str(exc))
 
     def _report_rows(self):
         start, end = self.report_start.text.strip(), self.report_end.text.strip()
@@ -448,14 +445,53 @@ class MinhasPendenciasApp(App):
         return [t.get("id",""),t.get("status",""),t.get("machine",""),t.get("task_date",""),t.get("task_time",""),t.get("activity",""),t.get("start_date",""),t.get("start_time",""),t.get("completed_at",""),t.get("maint1_id",""),t.get("maint1_name",""),t.get("maint2_id",""),t.get("maint2_name",""),t.get("maint3_id",""),t.get("maint3_name",""),t.get("parts",""),t.get("pending","")]
 
     def _report_folder(self):
-        try:
-            from jnius import autoclass
-            activity = autoclass("org.kivy.android.PythonActivity").mActivity
-            base = activity.getExternalFilesDir("Documents").getAbsolutePath()
-        except Exception: base = os.path.join(self.user_data_dir, "Documents")
-        folder = os.path.join(base, "MinhasPendencias_Relatorios")
+        folder = os.path.join(self.user_data_dir, "reports_temp")
         os.makedirs(folder, exist_ok=True)
         return folder
+
+    def _publish_report_to_downloads(self, source_path, filename, mime_type):
+        from jnius import autoclass
+        Build = autoclass("android.os.Build")
+        if int(Build.VERSION.SDK_INT) >= 29:
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            ContentValues = autoclass("android.content.ContentValues")
+            Downloads = autoclass("android.provider.MediaStore$Downloads")
+            FileInputStream = autoclass("java.io.FileInputStream")
+            Files = autoclass("java.nio.file.Files")
+            values = ContentValues()
+            values.put("_display_name", filename)
+            values.put("mime_type", mime_type)
+            values.put("relative_path", "Download/MinhasPendencias_Relatorios")
+            values.put("is_pending", 1)
+            resolver = activity.getContentResolver()
+            uri = resolver.insert(Downloads.EXTERNAL_CONTENT_URI, values)
+            if uri is None: raise RuntimeError("Android não criou o arquivo em Downloads.")
+            inp = None
+            out = None
+            try:
+                inp = FileInputStream(source_path)
+                out = resolver.openOutputStream(uri)
+                Files.copy(inp, out)
+                out.flush()
+            except Exception:
+                resolver.delete(uri, None, None)
+                raise
+            finally:
+                if inp is not None: inp.close()
+                if out is not None: out.close()
+            ready = ContentValues()
+            ready.put("is_pending", 0)
+            resolver.update(uri, ready, None, None)
+            return str(uri.toString())
+        Environment = autoclass("android.os.Environment")
+        File = autoclass("java.io.File")
+        import shutil
+        base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        folder = File(base, "MinhasPendencias_Relatorios")
+        if not folder.exists() and not folder.mkdirs(): raise RuntimeError("Não foi possível criar Downloads.")
+        destination = os.path.join(str(folder.getAbsolutePath()), filename)
+        shutil.copyfile(source_path, destination)
+        return destination
 
     def _write_csv(self, path, rows):
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
@@ -505,26 +541,42 @@ class MinhasPendenciasApp(App):
     def export_report(self, kind, rows=None):
         if rows is None: rows = self._report_rows()
         if rows is None: return
-        folder = self._report_folder(); stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        folder = self._report_folder()
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         ext = "xlsx" if kind == "xlsx" else kind
-        path = os.path.join(folder, "Relatorio_" + stamp + "." + ext)
+        filename = "Relatorio_" + stamp + "." + ext
+        temp_path = os.path.join(folder, filename)
+        mime = {"pdf":"application/pdf", "xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv":"text/csv"}.get(kind, "application/octet-stream")
         try:
-            if kind == "pdf": self._write_pdf(path, rows)
-            elif kind == "xlsx": self._write_excel(path, rows)
-            else: self._write_csv(path, rows)
-            self._message("Relatorio criado em:\n" + path)
-        except Exception as exc: self._message("Erro ao gerar: " + str(exc))
+            if kind == "pdf": self._write_pdf(temp_path, rows)
+            elif kind == "xlsx": self._write_excel(temp_path, rows)
+            else: self._write_csv(temp_path, rows)
+            self._publish_report_to_downloads(temp_path, filename, mime)
+            self._message("Relatório salvo em Downloads/MinhasPendencias_Relatorios.\\nArquivo: " + filename)
+        except Exception as exc:
+            self._message("Erro ao salvar relatório em Downloads: " + str(exc))
 
     def export_all_reports(self, *_):
         rows = self._report_rows()
         if rows is None: return
-        folder = self._report_folder(); stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        folder = self._report_folder()
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        outputs = [
+            ("Relatorio_" + stamp + ".pdf", "application/pdf", self._write_pdf),
+            ("Relatorio_" + stamp + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", self._write_excel),
+            ("Relatorio_" + stamp + ".csv", "text/csv", self._write_csv),
+        ]
         try:
-            self._write_pdf(os.path.join(folder,"Relatorio_"+stamp+".pdf"), rows)
-            self._write_excel(os.path.join(folder,"Relatorio_"+stamp+".xlsx"), rows)
-            self._write_csv(os.path.join(folder,"Relatorio_"+stamp+".csv"), rows)
-            self._message("PDF, Excel e CSV gerados. Pasta:\n" + folder)
-        except Exception as exc: self._message("Erro ao gerar: " + str(exc))
+            saved = []
+            for filename, mime, writer in outputs:
+                temp_path = os.path.join(folder, filename)
+                writer(temp_path, rows)
+                self._publish_report_to_downloads(temp_path, filename, mime)
+                saved.append(filename)
+            self._message("Relatórios salvos em Downloads/MinhasPendencias_Relatorios:\\n" + "\\n".join(saved))
+        except Exception as exc:
+            self._message("Erro ao salvar relatórios em Downloads: " + str(exc))
+
     def complete_dialog(self, task_id):
         with self._connect() as con:
             task = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
