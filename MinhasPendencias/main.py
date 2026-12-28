@@ -42,7 +42,7 @@ class MinhasPendenciasApp(App):
         self.firebase = FirebaseSync(self.user_data_dir)
         self.current_view = "abertas"
 
-        self.root_box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(10))
+        self.root_box = BoxLayout(orientation="vertical", spacing=dp(4), padding=dp(8))
         header = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(82),
                            padding=[dp(12), dp(8)], spacing=dp(3))
         header.canvas.before.clear()
@@ -60,8 +60,8 @@ class MinhasPendenciasApp(App):
                                 halign="left", valign="middle"))
         self.root_box.add_widget(header)
 
-        self.content = BoxLayout(orientation="vertical", spacing=dp(12),
-                                 padding=[dp(0), dp(20), dp(0), dp(0)])
+        self.content = BoxLayout(orientation="vertical", spacing=dp(6),
+                                 padding=[dp(0), dp(4), dp(0), dp(0)])
         self.root_box.add_widget(self.content)
         if self.firebase.role:
             self.show_form()
@@ -239,18 +239,19 @@ class MinhasPendenciasApp(App):
         return field
 
     def _nav(self):
-        nav = BoxLayout(orientation="vertical", spacing=dp(6), size_hint_y=None, height=dp(174))
-        bar = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(126))
-        bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED))
-        bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED))
-        bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN))
-        bar.add_widget(self._button("Relatórios", lambda *_: self.show_reports(), DARK_RED))
+        # Três linhas de botões com altura compatível com a grade: evita sobreposição.
+        nav = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None, height=dp(154))
+        bar = GridLayout(cols=2, spacing=dp(4), size_hint_y=None, height=dp(108))
+        bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED, dp(34)))
+        bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED, dp(34)))
+        bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN, dp(34)))
+        bar.add_widget(self._button("Relatórios", lambda *_: self.show_reports(), DARK_RED, dp(34)))
         perfil = "Administrador" if self.firebase.role == "admin" else "Manutentores"
-        bar.add_widget(self._button("Conta: " + perfil, lambda *_: self._account_menu(), MUTED))
-        bar.add_widget(self._button("Sincronizar nuvem", self._start_sync, GREEN))
+        bar.add_widget(self._button("Conta: " + perfil, lambda *_: self._account_menu(), MUTED, dp(34)))
+        bar.add_widget(self._button("Sincronizar nuvem", self._start_sync, GREEN, dp(34)))
         nav.add_widget(bar)
         sair_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42))
-        sair_row.add_widget(self._button("Sair", lambda *_: self._logout(), DARK_RED, dp(40)))
+        sair_row.add_widget(self._button("Sair", lambda *_: self._logout(), DARK_RED, dp(36)))
         sair_row.add_widget(BoxLayout())
         nav.add_widget(sair_row)
         return nav
