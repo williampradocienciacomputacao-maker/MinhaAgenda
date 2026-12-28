@@ -451,8 +451,8 @@ class MinhasPendenciasApp(App):
 
     def _publish_report_to_downloads(self, source_path, filename, mime_type):
         from jnius import autoclass
-        Build = autoclass("android.os.Build")
-        if int(Build.VERSION.SDK_INT) >= 29:
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        if int(BuildVersion.SDK_INT) >= 29:
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
             ContentValues = autoclass("android.content.ContentValues")
             Downloads = autoclass("android.provider.MediaStore$Downloads")
