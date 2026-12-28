@@ -60,7 +60,7 @@ class MinhasPendenciasApp(App):
                                 halign="left", valign="middle"))
         self.root_box.add_widget(header)
 
-        self.content = BoxLayout(orientation="vertical", spacing=dp(8))
+        self.content = BoxLayout(orientation="vertical", spacing=dp(12),\n                                 padding=[dp(0), dp(20), dp(0), dp(0)])
         self.root_box.add_widget(self.content)
         if self.firebase.role:
             self.show_form()
