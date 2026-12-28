@@ -5,7 +5,7 @@ package.domain = br.com.denso.uom
 version = 1.0.0
 source.dir = .
 source.include_exts = py,kv,png,jpg
-requirements = python3,kivy,pyjnius,charset_normalizer==3.4.4
+requirements = python3,kivy,pyjnius,charset_normalizer==3.4.4,certifi
 orientation = portrait
 fullscreen = 0
 android.api = 35
