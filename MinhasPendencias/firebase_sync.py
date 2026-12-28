@@ -6,6 +6,8 @@ Tokens são mantidos apenas no diretório privado do aplicativo Android.
 """
 import json
 import os
+import ssl
+import certifi
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,7 +38,8 @@ def _http_json(url, method="GET", payload=None, headers=None):
     for key, value in (headers or {}).items():
         request.add_header(key, value)
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        ssl_context = ssl.create_default_context(cafile=certifi.where())
+        with urllib.request.urlopen(request, timeout=20, context=ssl_context) as response:
             raw = response.read().decode("utf-8")
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
