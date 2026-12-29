@@ -20,6 +20,9 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Validar sintaxe Python
+        run: python -m compileall -q .
+
       - name: Configurar Java
         uses: actions/setup-java@v4
         with:
