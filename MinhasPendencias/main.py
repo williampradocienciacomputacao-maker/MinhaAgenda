@@ -723,3 +723,4 @@ class MinhasPendenciasApp(App):
 
 
 if __name__ == "__main__":
+    MinhasPendenciasApp().run()
