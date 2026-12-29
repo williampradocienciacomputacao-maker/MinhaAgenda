@@ -385,6 +385,7 @@ class MinhasPendenciasApp(App):
         self.report_maint = self._field("Matricula ou nome do manutentor")
         for field in (self.report_machine, self.report_start, self.report_end, self.report_maint): form.add_widget(field)
         form.add_widget(self._button("EXPORTAR TODOS: PDF + EXCEL + CSV", self.export_all_reports, GREEN, dp(52)))
+        form.add_widget(self._button("ENVIAR RELATÓRIO POR E-MAIL (PDF ANEXADO)", self.email_report, GREEN, dp(52)))
         form.add_widget(self._button("Exportar PDF", lambda *_: self.export_report("pdf"), RED))
         form.add_widget(self._button("Exportar Excel", lambda *_: self.export_report("xlsx"), RED))
         form.add_widget(self._button("Exportar CSV", lambda *_: self.export_report("csv"), RED))
@@ -559,6 +560,38 @@ class MinhasPendenciasApp(App):
             self._message("Relatório salvo em Download.\\nArquivo: " + filename)
         except Exception as exc:
             self._message("Erro ao salvar relatório em Downloads: " + str(exc))
+
+    def email_report(self, *_):
+        """Gera o relatório filtrado em PDF e abre o cliente de e-mail com o PDF anexado."""
+        rows = self._report_rows()
+        if rows is None:
+            return
+        folder = self._report_folder()
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = "Relatorio_" + stamp + ".pdf"
+        temp_path = os.path.join(folder, filename)
+        try:
+            self._write_pdf(temp_path, rows)
+            # Publica o arquivo em Downloads e usa a URI compartilhável retornada pelo MediaStore.
+            report_uri = self._publish_report_to_downloads(
+                temp_path, filename, "application/pdf")
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+            activity = PythonActivity.mActivity
+            intent = Intent(Intent.ACTION_SEND)
+            intent.setType("application/pdf")
+            intent.putExtra(Intent.EXTRA_SUBJECT, "Relatório de manutenção")
+            intent.putExtra(Intent.EXTRA_TEXT,
+                            "Segue em anexo o relatório de manutenção gerado pelo aplicativo Minhas Pendências.")
+            intent.putExtra(Intent.EXTRA_STREAM, Uri.parse(report_uri))
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            chooser = Intent.createChooser(intent, "Enviar relatório por e-mail")
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            activity.startActivity(chooser)
+        except Exception as exc:
+            self._message("Não foi possível preparar o e-mail com o relatório anexado: " + str(exc))
 
     def export_all_reports(self, *_):
         rows = self._report_rows()
