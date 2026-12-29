@@ -317,6 +317,104 @@ class MinhasPendenciasApp(App):
         self.show_list("abertas")
         self._start_sync()
 
+    def edit_task_dialog(self, task_id):
+        with self._connect() as con:
+            task = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not task:
+            self._message("Atividade não encontrada.")
+            return
+
+        box = BoxLayout(orientation="vertical", spacing=dp(7), padding=dp(12))
+        scroll = ScrollView()
+        form = BoxLayout(orientation="vertical", spacing=dp(7), size_hint_y=None)
+        form.bind(minimum_height=form.setter("height"))
+        form.add_widget(self._label("EDITAR ATIVIDADE", dp(32), RED, "18sp", True))
+
+        machine = self._field("Máquina / equipamento", task["machine"] or "")
+        date = self._field("Data programada (DD/MM/AAAA)", task["task_date"] or "")
+        time = self._field("Hora programada (HH:MM)", task["task_time"] or "")
+        activity = self._field("Atividade", task["activity"] or "", multiline=True, height=dp(90))
+        for label, field in (("Máquina", machine), ("Data programada", date),
+                             ("Horário", time), ("Atividade", activity)):
+            form.add_widget(self._label(label, dp(23), MUTED, "13sp", True))
+            form.add_widget(field)
+
+        start_date = self._field("Data de início (DD/MM/AAAA)", task["start_date"] or "")
+        start_time = self._field("Hora de início (HH:MM)", task["start_time"] or "")
+        form.add_widget(self._label("Dados de fechamento", dp(25), RED, "14sp", True))
+        form.add_widget(start_date)
+        form.add_widget(start_time)
+
+        team = []
+        for n in range(1, 4):
+            form.add_widget(self._label("Manutentor %d" % n, dp(23), MUTED, "13sp", True))
+            ident = self._field("Matrícula", task["maint%d_id" % n] or "")
+            name = self._field("Nome do manutentor", task["maint%d_name" % n] or "")
+            form.add_widget(ident)
+            form.add_widget(name)
+            team.append((ident, name))
+
+        parts = self._field("Peças utilizadas — código e descrição", task["parts"] or "",
+                            multiline=True, height=dp(80))
+        pending = self._field("Pendências", task["pending"] or "",
+                              multiline=True, height=dp(80))
+        completed = self._field("Data e hora do término", task["completed_at"] or "")
+        form.add_widget(self._label("Peças utilizadas", dp(23), MUTED, "13sp", True))
+        form.add_widget(parts)
+        form.add_widget(self._label("Pendências", dp(23), MUTED, "13sp", True))
+        form.add_widget(pending)
+        form.add_widget(self._label("Término", dp(23), MUTED, "13sp", True))
+        form.add_widget(completed)
+
+        scroll.add_widget(form)
+        box.add_widget(scroll)
+        actions = GridLayout(cols=2, spacing=dp(8), size_hint_y=None, height=dp(46))
+        popup = Popup(title="Corrigir cadastro", content=box, size_hint=(.95, .92), auto_dismiss=False)
+        actions.add_widget(self._button("CANCELAR", lambda *_: popup.dismiss(), MUTED, dp(44)))
+
+        def save_changes(*_):
+            machine_value = machine.text.strip()
+            date_value = date.text.strip()
+            time_value = time.text.strip()
+            activity_value = activity.text.strip()
+            if not all((machine_value, date_value, time_value, activity_value)):
+                self._message("Preencha máquina, data, horário e atividade.")
+                return
+            try:
+                datetime.strptime(date_value, "%d/%m/%Y")
+                datetime.strptime(time_value, "%H:%M")
+                if start_date.text.strip():
+                    datetime.strptime(start_date.text.strip(), "%d/%m/%Y")
+                if start_time.text.strip():
+                    datetime.strptime(start_time.text.strip(), "%H:%M")
+            except ValueError:
+                self._message("Confira as datas DD/MM/AAAA e horários HH:MM.")
+                return
+            for ident, name in team:
+                if bool(ident.text.strip()) != bool(name.text.strip()):
+                    self._message("Preencha matrícula e nome juntos para cada manutentor.")
+                    return
+            with self._connect() as con:
+                con.execute("""UPDATE tasks SET machine=?, task_date=?, task_time=?, activity=?,
+                    start_date=?, start_time=?, maint1_id=?, maint1_name=?, maint2_id=?, maint2_name=?,
+                    maint3_id=?, maint3_name=?, parts=?, pending=?, completed_at=?,
+                    sync_state='pending', updated_at=? WHERE id=?""",
+                    (machine_value, date_value, time_value, activity_value,
+                     start_date.text.strip(), start_time.text.strip(),
+                     team[0][0].text.strip(), team[0][1].text.strip(),
+                     team[1][0].text.strip(), team[1][1].text.strip(),
+                     team[2][0].text.strip(), team[2][1].text.strip(),
+                     parts.text.strip(), pending.text.strip(), completed.text.strip(),
+                     datetime.utcnow().isoformat() + "Z", task_id))
+            popup.dismiss()
+            self._message("Atividade corrigida e salva.")
+            self.show_list("concluidas" if task["status"] == "concluida" else "abertas")
+            self._start_sync()
+
+        actions.add_widget(self._button("SALVAR ALTERAÇÕES", save_changes, GREEN, dp(44)))
+        box.add_widget(actions)
+        popup.open()
+
     def show_list(self, view):
         if not self.firebase.role:
             self.show_login()
@@ -347,6 +445,9 @@ class MinhasPendenciasApp(App):
             card.add_widget(self._label("Máquina: " + row["machine"], dp(27), RED, "16sp", True))
             card.add_widget(self._label("Data: " + row["task_date"] + "   Hora: " + row["task_time"], dp(24)))
             card.add_widget(self._label("Atividade: " + row["activity"], dp(0) if False else dp(24)))
+            card.add_widget(self._button("EDITAR DADOS", 
+                                         lambda _btn, task_id=row["id"]: self.edit_task_dialog(task_id),
+                                         DARK_RED, dp(40)))
             if row["pending"]:
                 card.add_widget(self._label("Pendência: " + row["pending"], dp(0) if False else dp(24), DARK_RED))
             if view == "abertas":
@@ -458,8 +559,7 @@ class MinhasPendenciasApp(App):
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
             ContentValues = autoclass("android.content.ContentValues")
             Downloads = autoclass("android.provider.MediaStore$Downloads")
-            Paths = autoclass("java.nio.file.Paths")
-            Files = autoclass("java.nio.file.Files")
+            import os
             values = ContentValues()
             values.put("_display_name", filename)
             values.put("mime_type", mime_type)
@@ -473,12 +573,16 @@ class MinhasPendenciasApp(App):
             if uri is None: raise RuntimeError("Android não criou o arquivo em Downloads.")
             out = None
             try:
-                # Files.copy recebe um Path como origem e um OutputStream como destino.
-                source = Paths.get(source_path)
+                # Copia os bytes diretamente; evita incompatibilidade de tipos Java Path/InputStream no Pyjnius.
                 out = resolver.openOutputStream(uri)
                 if out is None:
                     raise RuntimeError("Android não conseguiu abrir o arquivo de destino em Downloads.")
-                Files.copy(source, out)
+                with open(source_path, "rb") as source_file:
+                    while True:
+                        chunk = source_file.read(65536)
+                        if not chunk:
+                            break
+                        out.write(bytearray(chunk))
                 out.flush()
             except Exception:
                 resolver.delete(uri, None, None)
