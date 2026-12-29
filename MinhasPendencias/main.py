@@ -445,7 +445,7 @@ class MinhasPendenciasApp(App):
             card.add_widget(self._label("Máquina: " + row["machine"], dp(27), RED, "16sp", True))
             card.add_widget(self._label("Data: " + row["task_date"] + "   Hora: " + row["task_time"], dp(24)))
             card.add_widget(self._label("Atividade: " + row["activity"], dp(0) if False else dp(24)))
-            card.add_widget(self._button("EDITAR DADOS", 
+            card.add_widget(self._button("EDITAR E FECHAR O SERVIÇO", 
                                          lambda _btn, task_id=row["id"]: self.edit_task_dialog(task_id),
                                          DARK_RED, dp(40)))
             if row["pending"]:
@@ -681,7 +681,7 @@ class MinhasPendenciasApp(App):
             # Publica o arquivo em Downloads e usa a URI compartilhável retornada pelo MediaStore.
             report_uri = self._publish_report_to_downloads(
                 temp_path, filename, "application/pdf")
-            from jnius import autoclass
+            from jnius import autoclass, cast
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             Intent = autoclass("android.content.Intent")
             Uri = autoclass("android.net.Uri")
@@ -691,7 +691,10 @@ class MinhasPendenciasApp(App):
             intent.putExtra(Intent.EXTRA_SUBJECT, "Relatório de manutenção")
             intent.putExtra(Intent.EXTRA_TEXT,
                             "Segue em anexo o relatório de manutenção gerado pelo aplicativo Minhas Pendências.")
-            intent.putExtra(Intent.EXTRA_STREAM, Uri.parse(report_uri))
+            # Seleciona explicitamente a sobrecarga Parcelable do Intent.putExtra.
+            # Evita que Pyjnius tente converter android.net.Uri em java.lang.String.
+            stream_uri = cast("android.os.Parcelable", Uri.parse(str(report_uri)))
+            intent.putExtra(Intent.EXTRA_STREAM, stream_uri)
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             chooser = Intent.createChooser(intent, "Enviar relatório por e-mail")
             chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
