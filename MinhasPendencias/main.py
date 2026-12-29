@@ -458,7 +458,7 @@ class MinhasPendenciasApp(App):
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
             ContentValues = autoclass("android.content.ContentValues")
             Downloads = autoclass("android.provider.MediaStore$Downloads")
-            FileInputStream = autoclass("java.io.FileInputStream")
+            Paths = autoclass("java.nio.file.Paths")
             Files = autoclass("java.nio.file.Files")
             values = ContentValues()
             values.put("_display_name", filename)
@@ -471,19 +471,21 @@ class MinhasPendenciasApp(App):
             resolver = activity.getContentResolver()
             uri = resolver.insert(Downloads.EXTERNAL_CONTENT_URI, values)
             if uri is None: raise RuntimeError("Android não criou o arquivo em Downloads.")
-            inp = None
             out = None
             try:
-                inp = FileInputStream(source_path)
+                # Files.copy recebe um Path como origem e um OutputStream como destino.
+                source = Paths.get(source_path)
                 out = resolver.openOutputStream(uri)
-                Files.copy(inp, out)
+                if out is None:
+                    raise RuntimeError("Android não conseguiu abrir o arquivo de destino em Downloads.")
+                Files.copy(source, out)
                 out.flush()
             except Exception:
                 resolver.delete(uri, None, None)
                 raise
             finally:
-                if inp is not None: inp.close()
-                if out is not None: out.close()
+                if out is not None:
+                    out.close()
             ready = ContentValues()
             ready.put("is_pending", JavaInteger(0))
             resolver.update(uri, ready, None, None)
