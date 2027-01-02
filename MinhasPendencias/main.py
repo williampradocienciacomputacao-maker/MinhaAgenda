@@ -440,6 +440,15 @@ class MinhasPendenciasApp(App):
                     datetime.strptime(start_date.text.strip(), "%d/%m/%Y")
                 if start_time.text.strip():
                     datetime.strptime(start_time.text.strip(), "%H:%M")
+                duration_value = 0
+                downtime_value = 0
+                if completed.text.strip() and start_date.text.strip() and start_time.text.strip():
+                    start_dt = datetime.strptime(start_date.text.strip() + " " + start_time.text.strip(), "%d/%m/%Y %H:%M")
+                    end_dt = datetime.strptime(completed.text.strip(), "%d/%m/%Y %H:%M")
+                    if end_dt < start_dt:
+                        raise ValueError()
+                    duration_value = int((end_dt - start_dt).total_seconds() // 60)
+                    downtime_value = 1 if duration_value > 25 else 0
             except ValueError:
                 self._message("Confira as datas DD/MM/AAAA e horários HH:MM.")
                 return
@@ -450,7 +459,7 @@ class MinhasPendenciasApp(App):
             with self._connect() as con:
                 con.execute("""UPDATE tasks SET machine=?, task_date=?, task_time=?, activity=?,
                     start_date=?, start_time=?, maint1_id=?, maint1_name=?, maint2_id=?, maint2_name=?,
-                    maint3_id=?, maint3_name=?, parts=?, pending=?, completed_at=?, assigned_to=?,
+                    maint3_id=?, maint3_name=?, parts=?, pending=?, completed_at=?, assigned_to=?, duration_minutes=?, is_downtime=?,
                     sync_state='pending', updated_at=? WHERE id=?""",
                     (machine_value, date_value, time_value, activity_value,
                      start_date.text.strip(), start_time.text.strip(),
@@ -458,7 +467,7 @@ class MinhasPendenciasApp(App):
                      team[1][0].text.strip(), team[1][1].text.strip(),
                      team[2][0].text.strip(), team[2][1].text.strip(),
                      parts.text.strip(), pending.text.strip(), completed.text.strip(), assigned.text,
-                     datetime.utcnow().isoformat() + "Z", task_id))
+                     duration_value, downtime_value, datetime.utcnow().isoformat() + "Z", task_id))
             popup.dismiss()
             self._message("Atividade corrigida e salva.")
             self.show_list("concluidas" if task["status"] == "concluida" else "abertas")
@@ -614,12 +623,6 @@ class MinhasPendenciasApp(App):
             except ValueError:
                 self._message("Informe mês (1–12), ano válido e horas reais positivas ou deixe as horas em branco.")
                 return
-            if machine.text != machines[0] or m != now.month or y != now.year:
-                with self._connect() as con:
-                    saved = con.execute("SELECT production_hours FROM monthly_metrics WHERE machine=? AND month=? AND year=?",
-                                        (machine.text, m, y)).fetchone()
-                if not hours.text.strip() and saved and saved["production_hours"] is not None:
-                    real_hours = float(saved["production_hours"])
             data = self._calculate_indicators(machine.text, m, y, real_hours)
             mttr_text = "—" if data["mttr"] is None else "%.1f minutos" % data["mttr"]
             mtbf_text = "— (ocorrências insuficientes)" if data["mtbf"] is None else "%.2f horas" % data["mtbf"]
@@ -711,10 +714,10 @@ class MinhasPendenciasApp(App):
         return result
 
     def _report_headers(self):
-        return ["ID","Status","Maquina","Data programada","Hora programada","Atividade","Data inicio","Hora inicio","Termino","Matricula 1","Manutentor 1","Matricula 2","Manutentor 2","Matricula 3","Manutentor 3","Pecas","Pendencias"]
+        return ["ID","Status","Maquina","Data programada","Hora programada","Atividade","Responsavel","Data inicio","Hora inicio","Termino","Duracao (min)","Matricula 1","Manutentor 1","Matricula 2","Manutentor 2","Matricula 3","Manutentor 3","Pecas","Pendencias"]
 
     def _report_values(self, t):
-        return [t.get("id",""),t.get("status",""),t.get("machine",""),t.get("task_date",""),t.get("task_time",""),t.get("activity",""),t.get("start_date",""),t.get("start_time",""),t.get("completed_at",""),t.get("maint1_id",""),t.get("maint1_name",""),t.get("maint2_id",""),t.get("maint2_name",""),t.get("maint3_id",""),t.get("maint3_name",""),t.get("parts",""),t.get("pending","")]
+        return [t.get("id",""),t.get("status",""),t.get("machine",""),t.get("task_date",""),t.get("task_time",""),t.get("activity",""),t.get("assigned_to",""),t.get("start_date",""),t.get("start_time",""),t.get("completed_at",""),t.get("duration_minutes",0),t.get("maint1_id",""),t.get("maint1_name",""),t.get("maint2_id",""),t.get("maint2_name",""),t.get("maint3_id",""),t.get("maint3_name",""),t.get("parts",""),t.get("pending","")]
 
     def _report_folder(self):
         folder = os.path.join(self.user_data_dir, "reports_temp")
