@@ -612,6 +612,9 @@ class MinhasPendenciasApp(App):
                                        (machines[0], now.month, now.year)).fetchone()
         saved_hours = (str(saved_metric["production_hours"]) if saved_metric and saved_metric["production_hours"] is not None else "")
         hours = self._field("Horas reais de produção disponíveis no mês (opcional)", saved_hours)
+        def reset_hours_for_machine(_spinner, _value):
+            hours.text = ""
+        machine.bind(text=reset_hours_for_machine)
         result = self._label("Informe o equipamento e o período para calcular.", dp(110), TEXT, "14sp")
         form.add_widget(self._label("Equipamento", dp(23), MUTED, "13sp", True)); form.add_widget(machine)
         form.add_widget(self._label("Mês e ano", dp(23), MUTED, "13sp", True)); form.add_widget(month); form.add_widget(year)
@@ -639,6 +642,10 @@ class MinhasPendenciasApp(App):
                 self._start_sync()
                 self._message("Fechamento mensal confirmado. MTBF atualizado com as horas reais de produção.")
             else:
+                with self._connect() as con:
+                    con.execute("UPDATE monthly_metrics SET production_hours=NULL, confirmed_at='', sync_state='pending' WHERE machine=? AND month=? AND year=?",
+                                (machine.text, m, y))
+                self._start_sync()
                 self._message("Cálculo automático atualizado. O campo de horas reais permaneceu vazio.")
         form.add_widget(self._button("CALCULAR / CONFIRMAR FECHAMENTO MENSAL", calculate, GREEN, dp(52)))
         form.add_widget(result)
