@@ -13,6 +13,13 @@ Aplicativo Android independente, em pasta própria, sem alterar o código da Min
 - Mensagem “Segurança em Primeiro lugar” na tela principal.
 - Ação para abrir o aplicativo de e-mail com destinatário fixo; o usuário revisa e envia pelo próprio cliente de e-mail.
 
+## Responsáveis e indicadores
+- Saudação no cabeçalho com o nome associado à conta autenticada; o nome é obtido do e-mail cadastrado, com aliases conhecidos.
+- Cada atividade pode ser direcionada a William, Renato, Ageu, Ryan ou Heloisa e filtrada por responsável na lista de atividades.
+- O fechamento grava a duração entre início e término. Ocorrências acima de 25 minutos entram nos indicadores.
+- Tela de indicadores com MTTR e MTBF por equipamento e mês. O MTBF automático usa os intervalos entre o término de uma ocorrência e o início da seguinte; no fechamento mensal, horas reais de produção podem ser informadas para recalcular o MTBF.
+- Os fechamentos mensais são sincronizados com a coleção Firestore `indicadores_mensais`; as regras do Firestore precisam autorizar leitura e gravação nessa coleção para que a sincronização seja concluída.
+
 ## Relatórios
 - Filtros opcionais por máquina, período e matrícula/nome do manutentor.
 - Exportação de todos os registros em PDF, planilha Excel (.xlsx) e CSV.

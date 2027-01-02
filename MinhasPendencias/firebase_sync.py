@@ -93,6 +93,16 @@ class FirebaseSync:
         self.expires_at = 0
         self._load_session()
 
+    @property
+    def display_name(self):
+        if self.role == "admin":
+            return "Administrador"
+        local = (self.email.split("@", 1)[0] if self.email else "").replace(".", " ").replace("_", " ")
+        first = local.split()[0] if local.split() else "Manutentor"
+        aliases = {"william": "William", "wjphome829": "William", "renato": "Renato", "ageu": "Ageu",
+                   "ryan": "Ryan", "heloisa": "Heloisa", "fabiana": "Fabiana"}
+        return aliases.get(first.casefold(), first[:1].upper() + first[1:])
+
     def _load_session(self):
         try:
             with open(self.session_path, "r", encoding="utf-8") as stream:
@@ -190,6 +200,33 @@ class FirebaseSync:
                   if key not in ("id", "sync_state")}
         url = FIRESTORE_BASE + "/tarefas/" + urllib.parse.quote(str(task["cloud_id"]), safe="")
         return self._request(url, "PATCH", {"fields": fields})
+
+    def upload_metric(self, metric):
+        if not metric.get("cloud_id"):
+            raise FirebaseError("Fechamento mensal sem identificador de sincronização.")
+        data = dict(metric)
+        data["updated_by"] = self.uid
+        data["updated_at"] = datetime.now(timezone.utc).isoformat()
+        fields = {key: _to_firestore(value) for key, value in data.items() if key not in ("id", "sync_state")}
+        url = FIRESTORE_BASE + "/indicadores_mensais/" + urllib.parse.quote(str(metric["cloud_id"]), safe="")
+        return self._request(url, "PATCH", {"fields": fields})
+
+    def download_metrics(self):
+        metrics = []
+        page_token = ""
+        while True:
+            url = FIRESTORE_BASE + "/indicadores_mensais?pageSize=500"
+            if page_token:
+                url += "&pageToken=" + urllib.parse.quote(page_token, safe="")
+            result = self._request(url)
+            for document in result.get("documents", []):
+                item = {key: _from_firestore(value) for key, value in document.get("fields", {}).items()}
+                item["cloud_id"] = document["name"].rsplit("/", 1)[-1]
+                metrics.append(item)
+            page_token = result.get("nextPageToken", "")
+            if not page_token:
+                break
+        return metrics
 
     def download_tasks(self):
         tasks = []

@@ -2,6 +2,12 @@ name: Gerar APK Minhas Pendências
 # Workflow separado da compilação do aplicativo Minha Agenda.
 
 on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'MinhasPendencias/**'
+      - '.github/workflows/build-minhas-pendencias.yml'
   workflow_dispatch:
   push:
     branches:
