@@ -20,6 +20,7 @@ from kivy.uix.textinput import TextInput
 from kivy.uix.spinner import Spinner
 from kivy.uix.button import Button
 from kivy.uix.label import Label
+from kivy.uix.widget import Widget
 from kivy.uix.popup import Popup
 from kivy.utils import get_color_from_hex
 from kivy.clock import Clock
@@ -31,6 +32,62 @@ TEXT = get_color_from_hex("#242424")
 MUTED = get_color_from_hex("#666666")
 GREEN = get_color_from_hex("#247A42")
 GESTOR_EMAIL = "william.prado.s8d@sa.denso.com"
+
+
+class MetricChart(Widget):
+    """Gráfico vetorial simples, redesenhado ao mudar dados ou tamanho."""
+    def __init__(self, data=None, chart_type="Barras", **kwargs):
+        super().__init__(**kwargs)
+        self.data = data or []
+        self.chart_type = chart_type
+        self.bind(pos=self._redraw, size=self._redraw)
+        Clock.schedule_once(self._redraw, 0)
+
+    def update(self, data, chart_type):
+        self.data = data or []
+        self.chart_type = chart_type
+        self._redraw()
+
+    def _redraw(self, *_):
+        from kivy.graphics import Color, Rectangle, Line, Ellipse
+        self.canvas.clear()
+        if not self.data or self.width <= dp(40) or self.height <= dp(40):
+            return
+        values = [max(0.0, float(item.get("value") or 0)) for item in self.data]
+        maximum = max(values) if values else 0
+        if maximum <= 0:
+            maximum = 1.0
+        left, right = dp(12), dp(12)
+        top, bottom = dp(12), dp(12)
+        usable_w = max(dp(1), self.width - left - right)
+        usable_h = max(dp(1), self.height - top - bottom)
+        base_y = self.y + bottom
+        with self.canvas:
+            Color(.75, .75, .75, 1)
+            Line(points=[self.x + left, base_y, self.x + self.width - right, base_y], width=dp(1))
+            count = len(values)
+            slot = usable_w / max(1, count)
+            if self.chart_type == "Linhas":
+                points = []
+                for index, value in enumerate(values):
+                    px = self.x + left + slot * (index + .5)
+                    py = base_y + usable_h * value / maximum
+                    points.extend([px, py])
+                if len(points) >= 4:
+                    Color(.72, .08, .08, 1)
+                    Line(points=points, width=dp(2.5))
+                for index in range(count):
+                    px = self.x + left + slot * (index + .5)
+                    py = base_y + usable_h * values[index] / maximum
+                    Color(.12, .42, .24, 1)
+                    Ellipse(pos=(px-dp(4), py-dp(4)), size=(dp(8), dp(8)))
+            else:
+                for index, value in enumerate(values):
+                    bar_w = max(dp(3), slot * .58)
+                    bar_h = usable_h * value / maximum
+                    px = self.x + left + index * slot + (slot - bar_w) / 2
+                    Color(.12, .42, .24, 1)
+                    Rectangle(pos=(px, base_y), size=(bar_w, max(dp(1), bar_h)))
 
 
 class MinhasPendenciasApp(App):
@@ -597,12 +654,14 @@ class MinhasPendenciasApp(App):
             return
         self.current_view = "indicadores"
         self._prepare_content()
-        self.content.add_widget(self._label("INDICADORES DE MANUTENÇÃO", dp(34), RED, "18sp", True))
+        scroll = ScrollView(do_scroll_x=False)
+        form = BoxLayout(orientation="vertical", spacing=dp(7), padding=dp(6), size_hint_y=None)
+        form.bind(minimum_height=form.setter("height"))
+        form.add_widget(self._label("INDICADORES DE MANUTENÇÃO", dp(34), RED, "18sp", True))
         with self._connect() as con:
             machines = [r[0] for r in con.execute("SELECT DISTINCT machine FROM tasks ORDER BY machine").fetchall()]
         if not machines:
             machines = ["Nenhum equipamento cadastrado"]
-        form = BoxLayout(orientation="vertical", spacing=dp(7), padding=dp(6))
         machine = Spinner(text=machines[0], values=tuple(machines), size_hint_y=None, height=dp(46), color=TEXT)
         now = datetime.now()
         month = self._field("Mês (1 a 12)", str(now.month))
@@ -615,7 +674,7 @@ class MinhasPendenciasApp(App):
         def reset_hours_for_machine(_spinner, _value):
             hours.text = ""
         machine.bind(text=reset_hours_for_machine)
-        result = self._label("Informe o equipamento e o período para calcular.", dp(110), TEXT, "14sp")
+        result = self._label("Informe o equipamento e o período para calcular.", dp(100), TEXT, "14sp")
         form.add_widget(self._label("Equipamento", dp(23), MUTED, "13sp", True)); form.add_widget(machine)
         form.add_widget(self._label("Mês e ano", dp(23), MUTED, "13sp", True)); form.add_widget(month); form.add_widget(year)
         form.add_widget(self._label("Fechamento mensal — horas reais de produção", dp(26), RED, "14sp", True)); form.add_widget(hours)
@@ -649,8 +708,173 @@ class MinhasPendenciasApp(App):
                 self._message("Cálculo automático atualizado. O campo de horas reais permaneceu vazio.")
         form.add_widget(self._button("CALCULAR / CONFIRMAR FECHAMENTO MENSAL", calculate, GREEN, dp(52)))
         form.add_widget(result)
-        form.add_widget(self._label("Paradas superiores a 25 minutos entram nos indicadores. O MTBF automático usa o intervalo entre o término de uma ocorrência e o início da seguinte.", dp(75), MUTED, "12sp"))
-        self.content.add_widget(form)
+        form.add_widget(self._button("ABRIR RELATÓRIOS GRÁFICOS MTTR / MTBF", lambda *_: self.show_indicator_charts(), DARK_RED, dp(50)))
+        form.add_widget(self._label("Paradas superiores a 25 minutos entram nos indicadores. O MTBF automático usa o intervalo entre o término de uma ocorrência e o início da seguinte.", dp(65), MUTED, "12sp"))
+        scroll.add_widget(form)
+        self.content.add_widget(scroll)
+
+    def _indicator_chart_data(self, mode, machine, month, year, start_text="", end_text="", metric="MTTR"):
+        labels, values, details = [], [], []
+        month_names = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
+        if mode == "Máquina — 12 meses":
+            for m in range(1, 13):
+                with self._connect() as con:
+                    saved = con.execute("SELECT production_hours FROM monthly_metrics WHERE machine=? AND month=? AND year=?",
+                                        (machine, m, year)).fetchone()
+                hours = saved["production_hours"] if saved and saved["production_hours"] is not None else None
+                data = self._calculate_indicators(machine, m, year, hours)
+                value = data["mttr"] if metric == "MTTR" else data["mtbf"] if metric == "MTBF" else data["count"]
+                labels.append(month_names[m-1]); values.append(value or 0)
+                details.append({"label": month_names[m-1], "value": value or 0, "count": data["count"],
+                                "mttr": data["mttr"], "mtbf": data["mtbf"]})
+        elif mode == "Todas as máquinas — mês":
+            with self._connect() as con:
+                machines = [r[0] for r in con.execute("SELECT DISTINCT machine FROM tasks ORDER BY machine").fetchall()]
+            for name in machines:
+                with self._connect() as con:
+                    saved = con.execute("SELECT production_hours FROM monthly_metrics WHERE machine=? AND month=? AND year=?",
+                                        (name, month, year)).fetchone()
+                hours = saved["production_hours"] if saved and saved["production_hours"] is not None else None
+                data = self._calculate_indicators(name, month, year, hours)
+                value = data["mttr"] if metric == "MTTR" else data["mtbf"] if metric == "MTBF" else data["count"]
+                if data["count"]:
+                    labels.append(name); values.append(value or 0)
+                    details.append({"label": name, "value": value or 0, "count": data["count"],
+                                    "mttr": data["mttr"], "mtbf": data["mtbf"]})
+        else:
+            try:
+                start = datetime.strptime(start_text, "%d/%m/%Y")
+                end = datetime.strptime(end_text, "%d/%m/%Y")
+                if end < start: raise ValueError()
+            except ValueError:
+                raise ValueError("Informe o período no formato DD/MM/AAAA e confira as datas.")
+            with self._connect() as con:
+                rows = con.execute("SELECT * FROM tasks WHERE status='concluida' AND is_downtime=1 AND machine=?",
+                                   (machine,)).fetchall()
+            events = []
+            for row in rows:
+                task = dict(row)
+                try:
+                    began = self._task_datetime(task, True)
+                    finished = self._task_datetime(task, False)
+                    if start <= began <= end.replace(hour=23, minute=59) and finished >= began:
+                        events.append((began, finished, int(task.get("duration_minutes") or 0)))
+                except (ValueError, TypeError):
+                    continue
+            events.sort(key=lambda item: item[0])
+            count = len(events)
+            mttr = sum(item[2] for item in events) / float(count) if count else None
+            intervals = [(events[i][0] - events[i-1][1]).total_seconds()/3600.0
+                         for i in range(1, count) if events[i][0] >= events[i-1][1]]
+            mtbf = sum(intervals)/len(intervals) if intervals else None
+            value = mttr if metric == "MTTR" else mtbf if metric == "MTBF" else count
+            label = start.strftime("%d/%m/%Y") + " a " + end.strftime("%d/%m/%Y")
+            labels.append(label); values.append(value or 0)
+            details.append({"label": label, "value": value or 0, "count": count, "mttr": mttr, "mtbf": mtbf})
+        return [{"label": labels[i], "value": values[i], **details[i]} for i in range(len(labels))]
+
+    def show_indicator_charts(self):
+        if not self.firebase.role:
+            self.show_login()
+            return
+        self.current_view = "graficos_indicadores"
+        self._prepare_content()
+        scroll = ScrollView(do_scroll_x=False)
+        panel = BoxLayout(orientation="vertical", spacing=dp(7), padding=dp(6), size_hint_y=None)
+        panel.bind(minimum_height=panel.setter("height"))
+        panel.add_widget(self._label("RELATÓRIOS GRÁFICOS — MTTR / MTBF", dp(38), RED, "17sp", True))
+        with self._connect() as con:
+            machines = [r[0] for r in con.execute("SELECT DISTINCT machine FROM tasks ORDER BY machine").fetchall()]
+        if not machines:
+            machines = ["Nenhum equipamento cadastrado"]
+        mode = Spinner(text="Máquina — 12 meses",
+                       values=("Máquina — 12 meses", "Todas as máquinas — mês", "Máquina — período"),
+                       size_hint_y=None, height=dp(44), color=TEXT)
+        machine = Spinner(text=machines[0], values=tuple(machines), size_hint_y=None, height=dp(44), color=TEXT)
+        now = datetime.now()
+        month = self._field("Mês (1 a 12)", str(now.month))
+        year = self._field("Ano", str(now.year))
+        start = self._field("Data inicial DD/MM/AAAA")
+        end = self._field("Data final DD/MM/AAAA")
+        metric = Spinner(text="MTTR", values=("MTTR", "MTBF", "Ocorrências"), size_hint_y=None, height=dp(44), color=TEXT)
+        chart_type = Spinner(text="Barras", values=("Barras", "Linhas"), size_hint_y=None, height=dp(44), color=TEXT)
+        title = self._field("Título do gráfico (editável)", "Indicadores de manutenção")
+        chart_area = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(260), spacing=dp(4))
+        chart = MetricChart([], "Barras", size_hint_y=None, height=dp(210))
+        legend = self._label("Selecione os filtros e toque em Atualizar gráfico.", dp(42), TEXT, "12sp")
+        chart_area.add_widget(chart); chart_area.add_widget(legend)
+        self.chart_data = []
+        def refresh(*_):
+            try:
+                m, y = int(month.text.strip()), int(year.text.strip())
+                if m < 1 or m > 12 or y < 2000 or y > 2100: raise ValueError("Mês ou ano inválido.")
+                data = self._indicator_chart_data(mode.text, machine.text, m, y,
+                                                  start.text.strip(), end.text.strip(), metric.text)
+            except ValueError as exc:
+                self._message(str(exc) or "Confira os filtros informados.")
+                return
+            self.chart_data = data
+            chart.update(data, chart_type.text)
+            chart_area.height = dp(260)
+            if not data:
+                legend.text = "Não há ocorrências acima de 25 minutos para os filtros selecionados."
+            else:
+                unit = "min" if metric.text == "MTTR" else "h" if metric.text == "MTBF" else "ocorrências"
+                legend.text = " | ".join("%s: %.1f %s" % (item["label"], item["value"], unit) for item in data)
+        def export_chart(*_):
+            if not self.chart_data:
+                self._message("Atualize o gráfico antes de exportar o relatório.")
+                return
+            filename = "Indicadores_MTTR_MTBF_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".pdf"
+            path = os.path.join(self._report_folder(), filename)
+            lines = [title.text.strip() or "Indicadores de manutenção",
+                     "Indicador: " + metric.text, "Visualização: " + chart_type.text,
+                     "Filtro: " + mode.text, "Gerado em: " + datetime.now().strftime("%d/%m/%Y %H:%M"), ""]
+            for item in self.chart_data:
+                lines.append("%s | MTTR: %s | MTBF: %s | Ocorrências: %s" %
+                             (item["label"], "-" if item["mttr"] is None else "%.1f min" % item["mttr"],
+                              "-" if item["mtbf"] is None else "%.2f h" % item["mtbf"], item["count"]))
+            self._write_simple_pdf(path, lines)
+            self._publish_report_to_downloads(path, filename, "application/pdf")
+            self._message("Relatório exportado para Download: " + filename)
+        panel.add_widget(mode)
+        panel.add_widget(machine)
+        panel.add_widget(month); panel.add_widget(year)
+        panel.add_widget(start); panel.add_widget(end)
+        panel.add_widget(metric); panel.add_widget(chart_type); panel.add_widget(title)
+        panel.add_widget(self._button("ATUALIZAR GRÁFICO", refresh, GREEN, dp(48)))
+        panel.add_widget(chart_area)
+        panel.add_widget(self._button("EXPORTAR RELATÓRIO PDF", export_chart, DARK_RED, dp(48)))
+        panel.add_widget(self._button("VOLTAR AOS INDICADORES", lambda *_: self.show_indicators(), MUTED, dp(44)))
+        scroll.add_widget(panel)
+        self.content.add_widget(scroll)
+
+    def _write_simple_pdf(self, path, lines):
+        safe = [str(line).encode("latin-1", "replace").decode("latin-1")[:110] for line in lines]
+        commands = "BT /F1 10 Tf 42 800 Td 14 TL " + " ".join(
+            "(" + line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") Tj T* "
+            for line in safe) + "ET"
+        stream = commands.encode("latin-1")
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\\nstream\\n" + stream + b"\\nendstream"
+        ]
+        output = bytearray(b"%PDF-1.4\\n")
+        offsets = [0]
+        for index, obj in enumerate(objects, 1):
+            offsets.append(len(output))
+            output.extend(("%d 0 obj\\n" % index).encode("ascii") + obj + b"\\nendobj\\n")
+        xref = len(output)
+        output.extend(("xref\\n0 %d\\n0000000000 65535 f \\n" % (len(objects)+1)).encode("ascii"))
+        for offset in offsets[1:]:
+            output.extend(("%010d 00000 n \\n" % offset).encode("ascii"))
+        output.extend(("trailer << /Size %d /Root 1 0 R >>\\nstartxref\\n%d\\n%%%%EOF" %
+                       (len(objects)+1, xref)).encode("ascii"))
+        with open(path, "wb") as stream_file:
+            stream_file.write(output)
 
     def show_reports(self):
         if not self.firebase.role:
@@ -667,7 +891,7 @@ class MinhasPendenciasApp(App):
         self.report_maint = self._field("Matricula ou nome do manutentor")
         for field in (self.report_machine, self.report_start, self.report_end, self.report_maint): form.add_widget(field)
         form.add_widget(self._button("EXPORTAR TODOS: PDF + EXCEL + CSV", self.export_all_reports, GREEN, dp(52)))
-        form.add_widget(self._button("ENVIAR RELATÓRIO POR E-MAIL (PDF ANEXADO)", self.email_report, GREEN, dp(52)))
+        form.add_widget(self._button("ENVIAR POR E-MAIL (ANEXAR PDF MANUALMENTE)", self.email_report, GREEN, dp(52)))
         form.add_widget(self._button("Exportar PDF", lambda *_: self.export_report("pdf"), RED))
         form.add_widget(self._button("Exportar Excel", lambda *_: self.export_report("xlsx"), RED))
         form.add_widget(self._button("Exportar CSV", lambda *_: self.export_report("csv"), RED))
@@ -849,39 +1073,21 @@ class MinhasPendenciasApp(App):
             self._message("Erro ao salvar relatório em Downloads: " + str(exc))
 
     def email_report(self, *_):
-        """Gera o relatório filtrado em PDF e abre o cliente de e-mail com o PDF anexado."""
-        rows = self._report_rows()
-        if rows is None:
-            return
-        folder = self._report_folder()
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = "Relatorio_" + stamp + ".pdf"
-        temp_path = os.path.join(folder, filename)
+        """Abre o cliente de e-mail sem anexo; o PDF exportado será anexado manualmente."""
         try:
-            self._write_pdf(temp_path, rows)
-            # Publica o arquivo em Downloads e usa a URI compartilhável retornada pelo MediaStore.
-            report_uri = self._publish_report_to_downloads(
-                temp_path, filename, "application/pdf")
-            from jnius import autoclass, cast
+            from jnius import autoclass
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             Intent = autoclass("android.content.Intent")
             Uri = autoclass("android.net.Uri")
             activity = PythonActivity.mActivity
-            intent = Intent(Intent.ACTION_SEND)
-            intent.setType("application/pdf")
-            intent.putExtra(Intent.EXTRA_SUBJECT, "Relatório de manutenção")
+            intent = Intent(Intent.ACTION_SENDTO)
+            intent.setData(Uri.parse("mailto:"))
+            intent.putExtra(Intent.EXTRA_SUBJECT, "Relatório de manutenção — Minhas Pendências")
             intent.putExtra(Intent.EXTRA_TEXT,
-                            "Segue em anexo o relatório de manutenção gerado pelo aplicativo Minhas Pendências.")
-            # Seleciona explicitamente a sobrecarga Parcelable do Intent.putExtra.
-            # Evita que Pyjnius tente converter android.net.Uri em java.lang.String.
-            stream_uri = cast("android.os.Parcelable", Uri.parse(str(report_uri)))
-            intent.putExtra(Intent.EXTRA_STREAM, stream_uri)
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            chooser = Intent.createChooser(intent, "Enviar relatório por e-mail")
-            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            activity.startActivity(chooser)
+                            "Olá,\\n\\nEstou encaminhando o relatório de manutenção. Por favor, anexe manualmente o PDF exportado que está na pasta Downloads.\\n\\nAtenciosamente.")
+            activity.startActivity(Intent.createChooser(intent, "Enviar relatório por e-mail"))
         except Exception as exc:
-            self._message("Não foi possível preparar o e-mail com o relatório anexado: " + str(exc))
+            self._message("Não foi possível abrir o aplicativo de e-mail: " + str(exc))
 
     def export_all_reports(self, *_):
         rows = self._report_rows()
