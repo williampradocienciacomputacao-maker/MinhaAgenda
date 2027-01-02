@@ -883,7 +883,7 @@ class MinhasPendenciasApp(App):
                 legend.text = "Linha vermelha: limite de %s | %d máquina(s) acima | Linha azul: acumulado Pareto / referência 80%%" % (limit_text, above)
             else:
                 legend.text = "Linha azul: percentual acumulado Pareto | Referência: 80%%"
-                def export_chart(*_):
+        def export_chart(*_):
             if not self.chart_data:
                 self._message("Atualize o gráfico antes de exportar o relatório.")
                 return
