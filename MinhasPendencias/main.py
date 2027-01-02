@@ -17,6 +17,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
+from kivy.uix.spinner import Spinner
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
@@ -58,12 +59,16 @@ class MinhasPendenciasApp(App):
         header.add_widget(Label(text="Manutenção UOM Denso | Segurança em Primeiro lugar",
                                 color=(1, 1, 1, .95), font_size="13sp",
                                 halign="left", valign="middle"))
+        self.welcome_label = Label(text="", color=(1, 1, 1, 1), font_size="14sp",
+                                   bold=True, halign="left", valign="middle")
+        header.add_widget(self.welcome_label)
         self.root_box.add_widget(header)
 
         self.content = BoxLayout(orientation="vertical", spacing=dp(6),
                                  padding=[dp(0), dp(4), dp(0), dp(0)])
         self.root_box.add_widget(self.content)
         if self.firebase.role:
+            self._update_welcome()
             self.show_form()
             Clock.schedule_once(self._start_sync, 1)
         else:
@@ -108,10 +113,14 @@ class MinhasPendenciasApp(App):
         if error:
             self._message("Não foi possível entrar: " + error)
             return
+        self._update_welcome()
         self.show_form()
-        perfil = "Administrador" if role == "admin" else "Manutentores"
-        self._message("Login realizado. Perfil: " + perfil)
+        self._message("Bem-vindo, " + self.firebase.display_name + "!")
         self._start_sync()
+
+    def _update_welcome(self):
+        if hasattr(self, "welcome_label"):
+            self.welcome_label.text = "Bem-vindo, " + (self.firebase.display_name or "usuário") + "!"
 
     def _start_sync(self, *_):
         if not self.firebase.role or getattr(self, "_sync_running", False):
@@ -149,7 +158,11 @@ class MinhasPendenciasApp(App):
                         "maint1_id": remote.get("maint1_id", ""), "maint1_name": remote.get("maint1_name", ""),
                         "maint2_id": remote.get("maint2_id", ""), "maint2_name": remote.get("maint2_name", ""),
                         "maint3_id": remote.get("maint3_id", ""), "maint3_name": remote.get("maint3_name", ""),
-                        "parts": remote.get("parts", ""), "cloud_id": cloud_id, "sync_state": "synced",
+                        "parts": remote.get("parts", ""), "assigned_to": remote.get("assigned_to", ""),
+                        "created_by": remote.get("created_by", ""),
+                        "duration_minutes": remote.get("duration_minutes", 0),
+                        "is_downtime": remote.get("is_downtime", 0),
+                        "cloud_id": cloud_id, "sync_state": "synced",
                         "updated_at": remote.get("updated_at", "")
                     }
                     if local:
@@ -204,7 +217,9 @@ class MinhasPendenciasApp(App):
                 "maint1_id": "TEXT DEFAULT ''", "maint1_name": "TEXT DEFAULT ''",
                 "maint2_id": "TEXT DEFAULT ''", "maint2_name": "TEXT DEFAULT ''",
                 "maint3_id": "TEXT DEFAULT ''", "maint3_name": "TEXT DEFAULT ''",
-                "parts": "TEXT DEFAULT ''",
+                "parts": "TEXT DEFAULT ''", "assigned_to": "TEXT DEFAULT ''",
+                "created_by": "TEXT DEFAULT ''", "duration_minutes": "INTEGER DEFAULT 0",
+                "is_downtime": "INTEGER DEFAULT 0",
                 "cloud_id": "TEXT DEFAULT ''",
                 "sync_state": "TEXT DEFAULT 'pending'",
                 "updated_at": "TEXT DEFAULT ''"
@@ -240,12 +255,13 @@ class MinhasPendenciasApp(App):
 
     def _nav(self):
         # Três linhas de botões com altura compatível com a grade: evita sobreposição.
-        nav = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None, height=dp(156))
-        bar = GridLayout(cols=2, spacing=dp(4), size_hint_y=None, height=dp(110))
+        nav = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None, height=dp(194))
+        bar = GridLayout(cols=2, spacing=dp(4), size_hint_y=None, height=dp(148))
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED, dp(34)))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED, dp(34)))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN, dp(34)))
         bar.add_widget(self._button("Relatórios", lambda *_: self.show_reports(), DARK_RED, dp(34)))
+        bar.add_widget(self._button("Indicadores MTTR / MTBF", lambda *_: self.show_indicators(), GREEN, dp(34)))
         perfil = "Administrador" if self.firebase.role == "admin" else "Manutentores"
         bar.add_widget(self._button("Conta: " + perfil, lambda *_: self._account_menu(), MUTED, dp(34)))
         bar.add_widget(self._button("Sincronizar nuvem", self._start_sync, GREEN, dp(34)))
@@ -284,8 +300,12 @@ class MinhasPendenciasApp(App):
         self.date = self._field("Data (DD/MM/AAAA)", now.strftime("%d/%m/%Y"))
         self.time = self._field("Hora (HH:MM)", now.strftime("%H:%M"))
         self.activity = self._field("Descreva a atividade a realizar", multiline=True, height=dp(110))
+        self.assigned_to = Spinner(text="William", values=("William", "Renato", "Ageu", "Ryan", "Heloisa"),
+                                   size_hint_y=None, height=dp(48), background_color=(1,1,1,1),
+                                   color=TEXT, font_size="16sp")
         for title, widget in (("Máquina", self.machine), ("Data da atividade", self.date),
-                              ("Horário", self.time), ("Atividade", self.activity)):
+                              ("Horário", self.time), ("Atividade", self.activity),
+                              ("Responsável pela atividade", self.assigned_to)): 
             form.add_widget(self._label(title, dp(24), MUTED, "13sp", True))
             form.add_widget(widget)
         form.add_widget(self._button("SALVAR ATIVIDADE", self.save_task, RED, dp(52)))
@@ -309,10 +329,11 @@ class MinhasPendenciasApp(App):
             return
         with self._connect() as con:
             con.execute("""INSERT INTO tasks
-                (machine, task_date, task_time, activity, created_at, cloud_id, sync_state, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                (machine, task_date, task_time, activity, created_at, cloud_id, sync_state, updated_at, assigned_to, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)""",
                 (machine, date, time, activity, datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-                 str(uuid.uuid4()), datetime.utcnow().isoformat() + "Z"))
+                 str(uuid.uuid4()), datetime.utcnow().isoformat() + "Z", self.assigned_to.text,
+                 self.firebase.uid))
         self._message("Atividade cadastrada com sucesso.")
         self.show_list("abertas")
         self._start_sync()
@@ -334,8 +355,11 @@ class MinhasPendenciasApp(App):
         date = self._field("Data programada (DD/MM/AAAA)", task["task_date"] or "")
         time = self._field("Hora programada (HH:MM)", task["task_time"] or "")
         activity = self._field("Atividade", task["activity"] or "", multiline=True, height=dp(90))
+        assigned = Spinner(text=task["assigned_to"] or "William", values=("William", "Renato", "Ageu", "Ryan", "Heloisa"),
+                           size_hint_y=None, height=dp(48), background_color=(1,1,1,1), color=TEXT)
         for label, field in (("Máquina", machine), ("Data programada", date),
-                             ("Horário", time), ("Atividade", activity)):
+                             ("Horário", time), ("Atividade", activity),
+                             ("Responsável pela atividade", assigned)): 
             form.add_widget(self._label(label, dp(23), MUTED, "13sp", True))
             form.add_widget(field)
 
@@ -397,14 +421,14 @@ class MinhasPendenciasApp(App):
             with self._connect() as con:
                 con.execute("""UPDATE tasks SET machine=?, task_date=?, task_time=?, activity=?,
                     start_date=?, start_time=?, maint1_id=?, maint1_name=?, maint2_id=?, maint2_name=?,
-                    maint3_id=?, maint3_name=?, parts=?, pending=?, completed_at=?,
+                    maint3_id=?, maint3_name=?, parts=?, pending=?, completed_at=?, assigned_to=?,
                     sync_state='pending', updated_at=? WHERE id=?""",
                     (machine_value, date_value, time_value, activity_value,
                      start_date.text.strip(), start_time.text.strip(),
                      team[0][0].text.strip(), team[0][1].text.strip(),
                      team[1][0].text.strip(), team[1][1].text.strip(),
                      team[2][0].text.strip(), team[2][1].text.strip(),
-                     parts.text.strip(), pending.text.strip(), completed.text.strip(),
+                     parts.text.strip(), pending.text.strip(), completed.text.strip(), assigned.text,
                      datetime.utcnow().isoformat() + "Z", task_id))
             popup.dismiss()
             self._message("Atividade corrigida e salva.")
@@ -445,6 +469,7 @@ class MinhasPendenciasApp(App):
             card.add_widget(self._label("Máquina: " + row["machine"], dp(27), RED, "16sp", True))
             card.add_widget(self._label("Data: " + row["task_date"] + "   Hora: " + row["task_time"], dp(24)))
             card.add_widget(self._label("Atividade: " + row["activity"], dp(0) if False else dp(24)))
+            card.add_widget(self._label("Responsável: " + (row["assigned_to"] or "Não definido"), dp(23), GREEN, "13sp", True))
             card.add_widget(self._button("EDITAR E FECHAR O SERVIÇO", 
                                          lambda _btn, task_id=row["id"]: self.edit_task_dialog(task_id),
                                          DARK_RED, dp(40)))
@@ -769,15 +794,21 @@ class MinhasPendenciasApp(App):
                 if bool(ident.text.strip()) != bool(name.text.strip()):
                     self._message("Preencha matrícula e nome juntos para cada manutentor.")
                     return
-            finished = datetime.now().strftime("%d/%m/%Y %H:%M")
+            finished_dt = datetime.now()
+            finished = finished_dt.strftime("%d/%m/%Y %H:%M")
+            started_dt = datetime.strptime(sd + " " + st, "%d/%m/%Y %H:%M")
+            duration_minutes = max(0, int((finished_dt - started_dt).total_seconds() // 60))
+            is_downtime = 1 if duration_minutes > 25 else 0
             members = [(x.text.strip(), y.text.strip()) for x, y in team]
             with self._connect() as con:
                 con.execute("""UPDATE tasks SET status='concluida', pending=?, completed_at=?,
                     start_date=?, start_time=?, maint1_id=?, maint1_name=?, maint2_id=?,
-                    maint2_name=?, maint3_id=?, maint3_name=?, parts=?, sync_state='pending', updated_at=? WHERE id=?""",
+                    maint2_name=?, maint3_id=?, maint3_name=?, parts=?, duration_minutes=?, is_downtime=?,
+                    sync_state='pending', updated_at=? WHERE id=?""",
                     (pending.text.strip(), finished, sd, st, members[0][0], members[0][1],
                      members[1][0], members[1][1], members[2][0], members[2][1],
-                     parts.text.strip(), datetime.utcnow().isoformat() + "Z", task_id))
+                     parts.text.strip(), duration_minutes, is_downtime,
+                     datetime.utcnow().isoformat() + "Z", task_id))
                 updated = con.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
                 task_data = dict(updated)
             popup.dismiss(); self.show_list("concluidas")
