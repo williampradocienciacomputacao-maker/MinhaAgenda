@@ -530,6 +530,8 @@ class MinhasPendenciasApp(App):
             else:
                 card.add_widget(self._label("Início: " + ((row["start_date"] or "-") + " " + (row["start_time"] or "")), dp(23), MUTED, "13sp"))
                 card.add_widget(self._label("Término: " + (row["completed_at"] or "-"), dp(23), GREEN, "13sp"))
+                card.add_widget(self._label("Duração: %s minutos%s" % (row["duration_minutes"] or 0,
+                                      " — ocorrência considerada" if row["is_downtime"] else ""), dp(23), MUTED, "13sp"))
                 team = []
                 for n in (1, 2, 3):
                     ident, name = row["maint%d_id" % n], row["maint%d_name" % n]
@@ -809,7 +811,7 @@ class MinhasPendenciasApp(App):
         lines = ["RELATORIO DE MANUTENCAO", "Gerado em " + datetime.now().strftime("%d/%m/%Y %H:%M"), ""]
         for t in rows:
             v = self._report_values(t)
-            lines.extend(["ID %s | %s | Maquina %s" % (v[0],v[1],v[2]), "Atividade: " + str(v[5]), "Inicio: %s %s | Termino: %s" % (v[6],v[7],v[8]), "Equipe: " + str(v[9]) + " " + str(v[10]) + " / " + str(v[11]) + " " + str(v[12]) + " / " + str(v[13]) + " " + str(v[14]), "Pecas: " + str(v[15]), "Pendencias: " + str(v[16]), ""])
+            lines.extend(["ID %s | %s | Maquina %s" % (v[0],v[1],v[2]), "Atividade: " + str(v[5]), "Responsavel: %s | Inicio: %s %s | Termino: %s | Duracao: %s min" % (v[6],v[7],v[8],v[9],v[10]), "Equipe: " + str(v[11]) + " " + str(v[12]) + " / " + str(v[13]) + " " + str(v[14]) + " / " + str(v[15]) + " " + str(v[16]), "Pecas: " + str(v[17]), "Pendencias: " + str(v[18]), ""])
         lines = [x[:100] for x in lines]
         commands = "BT /F1 9 Tf 40 800 Td 12 TL " + " ".join("(" + x.replace("(","[").replace(")","]") + ") Tj T* " for x in lines) + "ET"
         data = commands.encode("latin-1", "replace")
