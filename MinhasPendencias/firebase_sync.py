@@ -99,7 +99,7 @@ class FirebaseSync:
             return "Administrador"
         local = (self.email.split("@", 1)[0] if self.email else "").replace(".", " ").replace("_", " ")
         first = local.split()[0] if local.split() else "Manutentor"
-        aliases = {"william": "William", "renato": "Renato", "ageu": "Ageu",
+        aliases = {"william": "William", "wjphome829": "William", "renato": "Renato", "ageu": "Ageu",
                    "ryan": "Ryan", "heloisa": "Heloisa", "fabiana": "Fabiana"}
         return aliases.get(first.casefold(), first[:1].upper() + first[1:])
 
