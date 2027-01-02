@@ -341,8 +341,8 @@ class MinhasPendenciasApp(App):
 
     def _nav(self):
         # Três linhas de botões com altura compatível com a grade: evita sobreposição.
-        nav = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None, height=dp(194))
-        bar = GridLayout(cols=2, spacing=dp(4), size_hint_y=None, height=dp(148))
+        nav = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None, height=dp(152))
+        bar = GridLayout(cols=2, spacing=dp(4), size_hint_y=None, height=dp(110))
         bar.add_widget(self._button("Nova atividade", lambda *_: self.show_form(), RED, dp(34)))
         bar.add_widget(self._button("Em aberto", lambda *_: self.show_list("abertas"), DARK_RED, dp(34)))
         bar.add_widget(self._button("Concluídas", lambda *_: self.show_list("concluidas"), GREEN, dp(34)))
@@ -350,11 +350,10 @@ class MinhasPendenciasApp(App):
         bar.add_widget(self._button("Indicadores MTTR / MTBF", lambda *_: self.show_indicators(), GREEN, dp(34)))
         perfil = "Administrador" if self.firebase.role == "admin" else "Manutentores"
         bar.add_widget(self._button("Conta: " + perfil, lambda *_: self._account_menu(), MUTED, dp(34)))
-        bar.add_widget(self._button("Sincronizar nuvem", self._start_sync, GREEN, dp(34)))
         nav.add_widget(bar)
-        sair_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42))
+        sair_row = BoxLayout(orientation="horizontal", spacing=dp(4), size_hint_y=None, height=dp(38))
+        sair_row.add_widget(self._button("Sincronizar Nuvem", self._start_sync, GREEN, dp(36)))
         sair_row.add_widget(self._button("Sair", lambda *_: self._logout(), DARK_RED, dp(36)))
-        sair_row.add_widget(BoxLayout())
         nav.add_widget(sair_row)
         return nav
 
@@ -636,9 +635,12 @@ class MinhasPendenciasApp(App):
         count = len(events)
         total_repair_minutes = sum(item[2] for item in events)
         mttr = (total_repair_minutes / count) if count else None
-        if production_hours is not None:
-            mtbf = (production_hours / count) if count else None
-            source = "horas reais de produção"
+        if production_hours is not None and count == 1:
+            mtbf = float(production_hours)
+            source = "total de horas disponíveis no período (1 ocorrência)"
+        elif production_hours is not None and count > 1:
+            mtbf = float(production_hours) / float(count)
+            source = "horas reais de produção divididas pelas ocorrências"
         else:
             intervals = [(events[i][0] - events[i-1][1]).total_seconds() / 3600.0
                          for i in range(1, count)
@@ -670,10 +672,7 @@ class MinhasPendenciasApp(App):
             saved_metric = con.execute("SELECT production_hours FROM monthly_metrics WHERE machine=? AND month=? AND year=?",
                                        (machines[0], now.month, now.year)).fetchone()
         saved_hours = (str(saved_metric["production_hours"]) if saved_metric and saved_metric["production_hours"] is not None else "")
-        hours = self._field("Horas reais de produção disponíveis no mês (opcional)", saved_hours)
-        def reset_hours_for_machine(_spinner, _value):
-            hours.text = ""
-        machine.bind(text=reset_hours_for_machine)
+        hours = self._field("Horas disponíveis de produção no mês (aplicar a todas as máquinas)", saved_hours)
         result = self._label("Informe o equipamento e o período para calcular.", dp(100), TEXT, "14sp")
         form.add_widget(self._label("Equipamento", dp(23), MUTED, "13sp", True)); form.add_widget(machine)
         form.add_widget(self._label("Mês e ano", dp(23), MUTED, "13sp", True)); form.add_widget(month); form.add_widget(year)
@@ -688,24 +687,37 @@ class MinhasPendenciasApp(App):
                 self._message("Informe mês (1–12), ano válido e horas reais positivas ou deixe as horas em branco.")
                 return
             data = self._calculate_indicators(machine.text, m, y, real_hours)
+            if data["count"] == 1 and real_hours is None:
+                self._message("Há apenas uma ocorrência neste período. Informe manualmente as horas disponíveis de produção do mês para calcular o MTBF.")
+                return
             mttr_text = "—" if data["mttr"] is None else "%.1f minutos" % data["mttr"]
             mtbf_text = "— (ocorrências insuficientes)" if data["mtbf"] is None else "%.2f horas" % data["mtbf"]
             result.text = ("Ocorrências acima de 25 min: %d\nMTTR: %s\nMTBF: %s\nBase do MTBF: %s" %
                            (data["count"], mttr_text, mtbf_text, data["source"]))
+            with self._connect() as con:
+                machine_names = [row[0] for row in con.execute(
+                    "SELECT DISTINCT machine FROM tasks WHERE trim(machine)<>'' ORDER BY machine").fetchall()]
+                if machine.text and machine.text not in machine_names:
+                    machine_names.append(machine.text)
+                confirmed_at = datetime.now().strftime("%d/%m/%Y %H:%M")
+                for machine_name in machine_names:
+                    if real_hours is not None:
+                        con.execute("""INSERT INTO monthly_metrics
+                            (machine, month, year, production_hours, confirmed_at, cloud_id, sync_state)
+                            VALUES (?, ?, ?, ?, ?, ?, 'pending')
+                            ON CONFLICT(machine, month, year) DO UPDATE SET
+                            production_hours=excluded.production_hours,
+                            confirmed_at=excluded.confirmed_at, sync_state='pending'""",
+                            (machine_name, m, y, real_hours, confirmed_at, str(uuid.uuid4())))
+                    else:
+                        con.execute("""UPDATE monthly_metrics
+                            SET production_hours=NULL, confirmed_at='', sync_state='pending'
+                            WHERE machine=? AND month=? AND year=?""", (machine_name, m, y))
+            self._start_sync()
             if real_hours is not None:
-                with self._connect() as con:
-                    con.execute("""INSERT INTO monthly_metrics (machine, month, year, production_hours, confirmed_at, cloud_id, sync_state)
-                        VALUES (?, ?, ?, ?, ?, ?, 'pending') ON CONFLICT(machine, month, year) DO UPDATE SET
-                        production_hours=excluded.production_hours, confirmed_at=excluded.confirmed_at, sync_state='pending'""",
-                        (machine.text, m, y, real_hours, datetime.now().strftime("%d/%m/%Y %H:%M"), str(uuid.uuid4())))
-                self._start_sync()
-                self._message("Fechamento mensal confirmado. MTBF atualizado com as horas reais de produção.")
+                self._message("Fechamento mensal confirmado. As horas disponíveis foram aplicadas a todas as máquinas.")
             else:
-                with self._connect() as con:
-                    con.execute("UPDATE monthly_metrics SET production_hours=NULL, confirmed_at='', sync_state='pending' WHERE machine=? AND month=? AND year=?",
-                                (machine.text, m, y))
-                self._start_sync()
-                self._message("Cálculo automático atualizado. O campo de horas reais permaneceu vazio.")
+                self._message("Cálculo automático atualizado. Não foi informado um total de horas disponíveis.")
         form.add_widget(self._button("CALCULAR / CONFIRMAR FECHAMENTO MENSAL", calculate, GREEN, dp(52)))
         form.add_widget(result)
         form.add_widget(self._button("ABRIR RELATÓRIOS GRÁFICOS MTTR / MTBF", lambda *_: self.show_indicator_charts(), DARK_RED, dp(50)))
