@@ -140,6 +140,12 @@ class MinhasPendenciasApp(App):
                     con.execute("UPDATE tasks SET sync_state='synced' WHERE cloud_id=? AND sync_state='pending'",
                                 (task["cloud_id"],))
                 uploaded += 1
+            with self._connect() as con:
+                pending_metrics = con.execute("SELECT * FROM monthly_metrics WHERE sync_state='pending'").fetchall()
+            for metric_row in pending_metrics:
+                self.firebase.upload_metric(dict(metric_row))
+                with self._connect() as con:
+                    con.execute("UPDATE monthly_metrics SET sync_state='synced' WHERE cloud_id=?", (metric_row["cloud_id"],))
             downloaded = 0
             for remote in self.firebase.download_tasks():
                 cloud_id = remote.get("cloud_id", "")
@@ -174,6 +180,20 @@ class MinhasPendenciasApp(App):
                         con.execute("INSERT INTO tasks (" + ",".join(keys) + ") VALUES (" +
                                     ",".join(["?"] * len(keys)) + ")", [values[key] for key in keys])
                     downloaded += 1
+            for remote in self.firebase.download_metrics():
+                cloud_id = remote.get("cloud_id", "")
+                if not cloud_id:
+                    continue
+                with self._connect() as con:
+                    local = con.execute("SELECT id, sync_state FROM monthly_metrics WHERE cloud_id=?", (cloud_id,)).fetchone()
+                    if local and local["sync_state"] == "pending":
+                        continue
+                    con.execute("""INSERT INTO monthly_metrics (machine, month, year, production_hours, confirmed_at, cloud_id, sync_state)
+                        VALUES (?, ?, ?, ?, ?, ?, 'synced') ON CONFLICT(machine, month, year) DO UPDATE SET
+                        production_hours=excluded.production_hours, confirmed_at=excluded.confirmed_at,
+                        cloud_id=excluded.cloud_id, sync_state='synced'""",
+                        (remote.get("machine", ""), int(remote.get("month", 1)), int(remote.get("year", 2027)),
+                         float(remote.get("production_hours", 0)), remote.get("confirmed_at", ""), cloud_id))
             Clock.schedule_once(lambda _dt: self._sync_finished(uploaded, downloaded, None), 0)
         except Exception as exc:
             message = str(exc)
@@ -190,6 +210,8 @@ class MinhasPendenciasApp(App):
             self.show_list("abertas")
         elif self.current_view == "concluidas":
             self.show_list("concluidas")
+        elif self.current_view == "indicadores":
+            self.show_indicators()
 
     def _connect(self):
         conn = sqlite3.connect(self.db_path)
@@ -574,7 +596,11 @@ class MinhasPendenciasApp(App):
         now = datetime.now()
         month = self._field("Mês (1 a 12)", str(now.month))
         year = self._field("Ano", str(now.year))
-        hours = self._field("Horas reais de produção disponíveis no mês (opcional)")
+        with self._connect() as con:
+            saved_metric = con.execute("SELECT production_hours FROM monthly_metrics WHERE machine=? AND month=? AND year=?",
+                                       (machines[0], now.month, now.year)).fetchone()
+        saved_hours = (str(saved_metric["production_hours"]) if saved_metric and saved_metric["production_hours"] is not None else "")
+        hours = self._field("Horas reais de produção disponíveis no mês (opcional)", saved_hours)
         result = self._label("Informe o equipamento e o período para calcular.", dp(110), TEXT, "14sp")
         form.add_widget(self._label("Equipamento", dp(23), MUTED, "13sp", True)); form.add_widget(machine)
         form.add_widget(self._label("Mês e ano", dp(23), MUTED, "13sp", True)); form.add_widget(month); form.add_widget(year)
@@ -588,6 +614,12 @@ class MinhasPendenciasApp(App):
             except ValueError:
                 self._message("Informe mês (1–12), ano válido e horas reais positivas ou deixe as horas em branco.")
                 return
+            if machine.text != machines[0] or m != now.month or y != now.year:
+                with self._connect() as con:
+                    saved = con.execute("SELECT production_hours FROM monthly_metrics WHERE machine=? AND month=? AND year=?",
+                                        (machine.text, m, y)).fetchone()
+                if not hours.text.strip() and saved and saved["production_hours"] is not None:
+                    real_hours = float(saved["production_hours"])
             data = self._calculate_indicators(machine.text, m, y, real_hours)
             mttr_text = "—" if data["mttr"] is None else "%.1f minutos" % data["mttr"]
             mtbf_text = "— (ocorrências insuficientes)" if data["mtbf"] is None else "%.2f horas" % data["mtbf"]
