@@ -79,7 +79,10 @@ class MetricChart(Widget):
                 for index, value in enumerate(values):
                     px = self.x + left + slot * (index + .5)
                     py = base_y + usable_h * value / maximum
-                    Color(.12, .42, .24, 1)
+                    if self.threshold is not None and value > self.threshold:
+                        Color(.72, .08, .08, 1)
+                    else:
+                        Color(.12, .42, .24, 1)
                     Ellipse(pos=(px-dp(4), py-dp(4)), size=(dp(8), dp(8)))
             else:
                 for index, value in enumerate(values):
@@ -872,7 +875,8 @@ class MinhasPendenciasApp(App):
                 table_area.add_widget(Label(text="[b]%s[/b]" % header_text, markup=True, color=TEXT, font_size="11sp", size_hint_y=None, height=dp(32), halign="center", valign="middle"))
             for item in data:
                 unit = "min" if metric.text == "MTTR" else "h" if metric.text == "MTBF" else ""
-                cells = (str(item["label"]), "%.1f %s" % (float(item.get("value") or 0), unit), "%.1f%%" % item["percentual"], "%.1f%%" % item["acumulado"])
+                label_text = ("ACIMA: " if threshold is not None and float(item.get("value") or 0) > threshold else "") + str(item["label"])
+                cells = (label_text, "%.1f %s" % (float(item.get("value") or 0), unit), "%.1f%%" % item["percentual"], "%.1f%%" % item["acumulado"])
                 for cell_text in cells:
                     table_area.add_widget(Label(text=cell_text, color=TEXT, font_size="11sp", size_hint_y=None, height=dp(32), halign="center", valign="middle"))
             if not data:
