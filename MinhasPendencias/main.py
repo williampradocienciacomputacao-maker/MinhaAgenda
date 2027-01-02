@@ -35,17 +35,19 @@ GESTOR_EMAIL = "william.prado.s8d@sa.denso.com"
 
 
 class MetricChart(Widget):
-    """Gráfico vetorial simples, redesenhado ao mudar dados ou tamanho."""
-    def __init__(self, data=None, chart_type="Barras", **kwargs):
+    """Gráfico de barras com limite do indicador e curva acumulada do Pareto."""
+    def __init__(self, data=None, chart_type="Barras", threshold=None, **kwargs):
         super().__init__(**kwargs)
         self.data = data or []
         self.chart_type = chart_type
+        self.threshold = threshold
         self.bind(pos=self._redraw, size=self._redraw)
         Clock.schedule_once(self._redraw, 0)
 
-    def update(self, data, chart_type):
+    def update(self, data, chart_type, threshold=None):
         self.data = data or []
         self.chart_type = chart_type
+        self.threshold = threshold
         self._redraw()
 
     def _redraw(self, *_):
@@ -54,19 +56,17 @@ class MetricChart(Widget):
         if not self.data or self.width <= dp(40) or self.height <= dp(40):
             return
         values = [max(0.0, float(item.get("value") or 0)) for item in self.data]
-        maximum = max(values) if values else 0
-        if maximum <= 0:
-            maximum = 1.0
-        left, right = dp(12), dp(12)
-        top, bottom = dp(12), dp(12)
+        total = sum(values) or 1.0
+        maximum = max(values + ([float(self.threshold)] if self.threshold is not None else []) + [1.0]) * 1.12
+        left, right, top, bottom = dp(12), dp(12), dp(12), dp(12)
         usable_w = max(dp(1), self.width - left - right)
         usable_h = max(dp(1), self.height - top - bottom)
         base_y = self.y + bottom
+        count = len(values)
+        slot = usable_w / max(1, count)
         with self.canvas:
             Color(.75, .75, .75, 1)
             Line(points=[self.x + left, base_y, self.x + self.width - right, base_y], width=dp(1))
-            count = len(values)
-            slot = usable_w / max(1, count)
             if self.chart_type == "Linhas":
                 points = []
                 for index, value in enumerate(values):
@@ -74,11 +74,11 @@ class MetricChart(Widget):
                     py = base_y + usable_h * value / maximum
                     points.extend([px, py])
                 if len(points) >= 4:
-                    Color(.72, .08, .08, 1)
-                    Line(points=points, width=dp(2.5))
-                for index in range(count):
+                    Color(.12, .42, .24, 1)
+                    Line(points=points, width=dp(2.2))
+                for index, value in enumerate(values):
                     px = self.x + left + slot * (index + .5)
-                    py = base_y + usable_h * values[index] / maximum
+                    py = base_y + usable_h * value / maximum
                     Color(.12, .42, .24, 1)
                     Ellipse(pos=(px-dp(4), py-dp(4)), size=(dp(8), dp(8)))
             else:
@@ -86,9 +86,28 @@ class MetricChart(Widget):
                     bar_w = max(dp(3), slot * .58)
                     bar_h = usable_h * value / maximum
                     px = self.x + left + index * slot + (slot - bar_w) / 2
-                    Color(.12, .42, .24, 1)
+                    if self.threshold is not None and value > self.threshold:
+                        Color(.72, .08, .08, 1)
+                    else:
+                        Color(.12, .42, .24, 1)
                     Rectangle(pos=(px, base_y), size=(bar_w, max(dp(1), bar_h)))
-
+            cumulative = 0.0
+            pareto = []
+            for index, value in enumerate(values):
+                cumulative += value
+                px = self.x + left + slot * (index + .5)
+                py = base_y + usable_h * min(100.0, cumulative / total * 100.0) / 100.0
+                pareto.extend([px, py])
+            if len(pareto) >= 4:
+                Color(.08, .28, .78, 1)
+                Line(points=pareto, width=dp(2))
+            Color(.08, .28, .78, .65)
+            y80 = base_y + usable_h * .80
+            Line(points=[self.x + left, y80, self.x + self.width - right, y80], width=dp(1), dash_length=dp(5), dash_offset=dp(3))
+            if self.threshold is not None:
+                y_limit = base_y + usable_h * float(self.threshold) / maximum
+                Color(.78, .05, .05, 1)
+                Line(points=[self.x + left, y_limit, self.x + self.width - right, y_limit], width=dp(2.2))
 
 class MinhasPendenciasApp(App):
     title = "Minhas Pendências"
