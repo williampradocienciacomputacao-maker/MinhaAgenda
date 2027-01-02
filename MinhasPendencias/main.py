@@ -860,18 +860,18 @@ class MinhasPendenciasApp(App):
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\\nstream\\n" + stream + b"\\nendstream"
+            b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\nstream\n" + stream + b"\nendstream"
         ]
-        output = bytearray(b"%PDF-1.4\\n")
+        output = bytearray(b"%PDF-1.4\n")
         offsets = [0]
         for index, obj in enumerate(objects, 1):
             offsets.append(len(output))
-            output.extend(("%d 0 obj\\n" % index).encode("ascii") + obj + b"\\nendobj\\n")
+            output.extend(("%d 0 obj\n" % index).encode("ascii") + obj + b"\nendobj\n")
         xref = len(output)
-        output.extend(("xref\\n0 %d\\n0000000000 65535 f \\n" % (len(objects)+1)).encode("ascii"))
+        output.extend(("xref\n0 %d\n0000000000 65535 f \n" % (len(objects)+1)).encode("ascii"))
         for offset in offsets[1:]:
-            output.extend(("%010d 00000 n \\n" % offset).encode("ascii"))
-        output.extend(("trailer << /Size %d /Root 1 0 R >>\\nstartxref\\n%d\\n%%%%EOF" %
+            output.extend(("%010d 00000 n \n" % offset).encode("ascii"))
+        output.extend(("trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" %
                        (len(objects)+1, xref)).encode("ascii"))
         with open(path, "wb") as stream_file:
             stream_file.write(output)
@@ -1084,7 +1084,7 @@ class MinhasPendenciasApp(App):
             intent.setData(Uri.parse("mailto:"))
             intent.putExtra(Intent.EXTRA_SUBJECT, "Relatório de manutenção — Minhas Pendências")
             intent.putExtra(Intent.EXTRA_TEXT,
-                            "Olá,\\n\\nEstou encaminhando o relatório de manutenção. Por favor, anexe manualmente o PDF exportado que está na pasta Downloads.\\n\\nAtenciosamente.")
+                            "Olá,\n\nEstou encaminhando o relatório de manutenção. Por favor, anexe manualmente o PDF exportado que está na pasta Downloads.\n\nAtenciosamente.")
             activity.startActivity(Intent.createChooser(intent, "Enviar relatório por e-mail"))
         except Exception as exc:
             self._message("Não foi possível abrir o aplicativo de e-mail: " + str(exc))
