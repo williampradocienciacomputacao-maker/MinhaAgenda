@@ -227,6 +227,13 @@ class MinhasPendenciasApp(App):
             for name, definition in additions.items():
                 if name not in columns:
                     con.execute("ALTER TABLE tasks ADD COLUMN %s %s" % (name, definition))
+            con.execute("""CREATE TABLE IF NOT EXISTS monthly_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                machine TEXT NOT NULL, month INTEGER NOT NULL, year INTEGER NOT NULL,
+                production_hours REAL DEFAULT NULL, confirmed_at TEXT DEFAULT '',
+                cloud_id TEXT DEFAULT '', sync_state TEXT DEFAULT 'pending',
+                UNIQUE(machine, month, year)
+            )""")
             legacy = con.execute("SELECT id FROM tasks WHERE cloud_id IS NULL OR cloud_id=''").fetchall()
             for item in legacy:
                 con.execute("UPDATE tasks SET cloud_id=?, sync_state='pending', updated_at=? WHERE id=?",
@@ -447,6 +454,13 @@ class MinhasPendenciasApp(App):
         self._prepare_content()
         title = "ATIVIDADES EM ABERTO" if view == "abertas" else "TAREFAS CONCLUÍDAS"
         self.content.add_widget(self._label(title, dp(34), RED, "18sp", True))
+        self.list_filter = Spinner(text=getattr(self, "list_filter_value", "Todos"),
+                                   values=("Todos", "William", "Renato", "Ageu", "Ryan", "Heloisa"),
+                                   size_hint_y=None, height=dp(42), color=TEXT,
+                                   background_color=(1,1,1,1))
+        self.list_filter.bind(text=lambda _sp, value: self._change_list_filter(view, value))
+        self.content.add_widget(self._label("Filtrar por responsável", dp(24), MUTED, "13sp", True))
+        self.content.add_widget(self.list_filter)
         scroll = ScrollView()
         items = BoxLayout(orientation="vertical", spacing=dp(9), padding=[dp(2), dp(4)],
                           size_hint_y=None)
@@ -454,6 +468,9 @@ class MinhasPendenciasApp(App):
         status = "aberta" if view == "abertas" else "concluida"
         with self._connect() as con:
             rows = con.execute("SELECT * FROM tasks WHERE status=? ORDER BY id DESC", (status,)).fetchall()
+        selected_responsible = getattr(self, "list_filter_value", "Todos")
+        if selected_responsible != "Todos":
+            rows = [row for row in rows if (row["assigned_to"] or "") == selected_responsible]
         if not rows:
             items.add_widget(self._label("Nenhuma atividade encontrada.", dp(50), MUTED))
         for row in rows:
@@ -495,6 +512,101 @@ class MinhasPendenciasApp(App):
             items.add_widget(card)
         scroll.add_widget(items)
         self.content.add_widget(scroll)
+
+    def _change_list_filter(self, view, value):
+        self.list_filter_value = value
+        self.show_list(view)
+
+    def _task_datetime(self, task, start=True):
+        date_value = task.get("start_date", "") if start else ""
+        time_value = task.get("start_time", "") if start else ""
+        if start:
+            return datetime.strptime(date_value + " " + time_value, "%d/%m/%Y %H:%M")
+        return datetime.strptime(task.get("completed_at", ""), "%d/%m/%Y %H:%M")
+
+    def _monthly_events(self, machine, month, year):
+        with self._connect() as con:
+            rows = con.execute("SELECT * FROM tasks WHERE status='concluida' AND machine=? AND is_downtime=1",
+                               (machine,)).fetchall()
+        events = []
+        for row in rows:
+            task = dict(row)
+            try:
+                start = self._task_datetime(task, True)
+                end = self._task_datetime(task, False)
+                if start.month == month and start.year == year and end >= start:
+                    events.append((start, end, int(task.get("duration_minutes") or 0)))
+            except (ValueError, TypeError):
+                continue
+        events.sort(key=lambda item: item[0])
+        return events
+
+    def _calculate_indicators(self, machine, month, year, production_hours=None):
+        events = self._monthly_events(machine, month, year)
+        count = len(events)
+        total_repair_minutes = sum(item[2] for item in events)
+        mttr = (total_repair_minutes / count) if count else None
+        if production_hours is not None:
+            mtbf = (production_hours / count) if count else None
+            source = "horas reais de produção"
+        else:
+            intervals = [(events[i][0] - events[i-1][1]).total_seconds() / 3600.0
+                         for i in range(1, count)
+                         if events[i][0] >= events[i-1][1]]
+            mtbf = (sum(intervals) / len(intervals)) if intervals else None
+            source = "intervalos automáticos entre ocorrências"
+        return {"count": count, "mttr": mttr, "mtbf": mtbf, "source": source,
+                "repair_hours": total_repair_minutes / 60.0}
+
+    def show_indicators(self):
+        if not self.firebase.role:
+            self.show_login()
+            return
+        self.current_view = "indicadores"
+        self._prepare_content()
+        self.content.add_widget(self._label("INDICADORES DE MANUTENÇÃO", dp(34), RED, "18sp", True))
+        with self._connect() as con:
+            machines = [r[0] for r in con.execute("SELECT DISTINCT machine FROM tasks ORDER BY machine").fetchall()]
+        if not machines:
+            machines = ["Nenhum equipamento cadastrado"]
+        form = BoxLayout(orientation="vertical", spacing=dp(7), padding=dp(6))
+        machine = Spinner(text=machines[0], values=tuple(machines), size_hint_y=None, height=dp(46), color=TEXT)
+        now = datetime.now()
+        month = self._field("Mês (1 a 12)", str(now.month))
+        year = self._field("Ano", str(now.year))
+        hours = self._field("Horas reais de produção disponíveis no mês (opcional)")
+        result = self._label("Informe o equipamento e o período para calcular.", dp(110), TEXT, "14sp")
+        form.add_widget(self._label("Equipamento", dp(23), MUTED, "13sp", True)); form.add_widget(machine)
+        form.add_widget(self._label("Mês e ano", dp(23), MUTED, "13sp", True)); form.add_widget(month); form.add_widget(year)
+        form.add_widget(self._label("Fechamento mensal — horas reais de produção", dp(26), RED, "14sp", True)); form.add_widget(hours)
+        def calculate(*_):
+            try:
+                m, y = int(month.text.strip()), int(year.text.strip())
+                if m < 1 or m > 12 or y < 2000 or y > 2100: raise ValueError()
+                real_hours = None if not hours.text.strip() else float(hours.text.strip().replace(",", "."))
+                if real_hours is not None and real_hours <= 0: raise ValueError()
+            except ValueError:
+                self._message("Informe mês (1–12), ano válido e horas reais positivas ou deixe as horas em branco.")
+                return
+            data = self._calculate_indicators(machine.text, m, y, real_hours)
+            mttr_text = "—" if data["mttr"] is None else "%.1f minutos" % data["mttr"]
+            mtbf_text = "— (ocorrências insuficientes)" if data["mtbf"] is None else "%.2f horas" % data["mtbf"]
+            result.text = ("Ocorrências acima de 25 min: %d\nMTTR: %s\nMTBF: %s\nBase do MTBF: %s" %
+                           (data["count"], mttr_text, mtbf_text, data["source"]))
+            if real_hours is not None:
+                with self._connect() as con:
+                    con.execute("""INSERT INTO monthly_metrics (machine, month, year, production_hours, confirmed_at, cloud_id, sync_state)
+                        VALUES (?, ?, ?, ?, ?, ?, 'pending') ON CONFLICT(machine, month, year) DO UPDATE SET
+                        production_hours=excluded.production_hours, confirmed_at=excluded.confirmed_at, sync_state='pending'""",
+                        (machine.text, m, y, real_hours, datetime.now().strftime("%d/%m/%Y %H:%M"), str(uuid.uuid4())))
+                self._start_sync()
+                self._message("Fechamento mensal confirmado. MTBF atualizado com as horas reais de produção.")
+            else:
+                self._message("Cálculo automático atualizado. O campo de horas reais permaneceu vazio.")
+        form.add_widget(self._button("CALCULAR / CONFIRMAR FECHAMENTO MENSAL", calculate, GREEN, dp(52)))
+        form.add_widget(result)
+        form.add_widget(self._label("Paradas superiores a 25 minutos entram nos indicadores. O MTBF automático usa o intervalo entre o término de uma ocorrência e o início da seguinte.", dp(75), MUTED, "12sp"))
+        self.content.add_widget(form)
 
     def show_reports(self):
         if not self.firebase.role:
