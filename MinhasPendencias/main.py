@@ -751,26 +751,37 @@ class MinhasPendenciasApp(App):
             with self._connect() as con:
                 rows = con.execute("SELECT * FROM tasks WHERE status='concluida' AND is_downtime=1 AND machine=?",
                                    (machine,)).fetchall()
-            events = []
+            grouped = {}
             for row in rows:
                 task = dict(row)
                 try:
                     began = self._task_datetime(task, True)
                     finished = self._task_datetime(task, False)
                     if start <= began <= end.replace(hour=23, minute=59) and finished >= began:
-                        events.append((began, finished, int(task.get("duration_minutes") or 0)))
+                        key = (began.year, began.month)
+                        grouped.setdefault(key, []).append((began, finished, int(task.get("duration_minutes") or 0)))
                 except (ValueError, TypeError):
                     continue
-            events.sort(key=lambda item: item[0])
-            count = len(events)
-            mttr = sum(item[2] for item in events) / float(count) if count else None
-            intervals = [(events[i][0] - events[i-1][1]).total_seconds()/3600.0
-                         for i in range(1, count) if events[i][0] >= events[i-1][1]]
-            mtbf = sum(intervals)/len(intervals) if intervals else None
-            value = mttr if metric == "MTTR" else mtbf if metric == "MTBF" else count
-            label = start.strftime("%d/%m/%Y") + " a " + end.strftime("%d/%m/%Y")
-            labels.append(label); values.append(value or 0)
-            details.append({"label": label, "value": value or 0, "count": count, "mttr": mttr, "mtbf": mtbf})
+            for key in sorted(grouped):
+                y, m = key
+                events = sorted(grouped[key], key=lambda item: item[0])
+                count = len(events)
+                mttr = sum(item[2] for item in events) / float(count) if count else None
+                with self._connect() as con:
+                    saved = con.execute("SELECT production_hours FROM monthly_metrics WHERE machine=? AND month=? AND year=?",
+                                        (machine, m, y)).fetchone()
+                hours = saved["production_hours"] if saved and saved["production_hours"] is not None else None
+                if hours is not None:
+                    mtbf = hours / float(count) if count else None
+                else:
+                    intervals = [(events[i][0] - events[i-1][1]).total_seconds()/3600.0
+                                 for i in range(1, count) if events[i][0] >= events[i-1][1]]
+                    mtbf = sum(intervals)/len(intervals) if intervals else None
+                value = mttr if metric == "MTTR" else mtbf if metric == "MTBF" else count
+                label = "%02d/%04d" % (m, y)
+                labels.append(label); values.append(value or 0)
+                details.append({"label": label, "value": value or 0, "count": count,
+                                "mttr": mttr, "mtbf": mtbf})
         return [{"label": labels[i], "value": values[i], **details[i]} for i in range(len(labels))]
 
     def show_indicator_charts(self):
