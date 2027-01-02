@@ -841,29 +841,49 @@ class MinhasPendenciasApp(App):
         metric = Spinner(text="MTTR", values=("MTTR", "MTBF", "Ocorrências"), size_hint_y=None, height=dp(44), color=TEXT)
         chart_type = Spinner(text="Barras", values=("Barras", "Linhas"), size_hint_y=None, height=dp(44), color=TEXT)
         title = self._field("Título do gráfico (editável)", "Indicadores de manutenção")
-        chart_area = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(260), spacing=dp(4))
-        chart = MetricChart([], "Barras", size_hint_y=None, height=dp(210))
+        chart_area = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(300), spacing=dp(4))
+        chart = MetricChart([], "Barras", size_hint_y=None, height=dp(250))
         legend = self._label("Selecione os filtros e toque em Atualizar gráfico.", dp(42), TEXT, "12sp")
         chart_area.add_widget(chart); chart_area.add_widget(legend)
+        table_area = GridLayout(cols=4, spacing=dp(3), size_hint_y=None, row_default_height=dp(32), row_force_default=True)
+        table_area.bind(minimum_height=table_area.setter("height"))
         self.chart_data = []
         def refresh(*_):
             try:
                 m, y = int(month.text.strip()), int(year.text.strip())
                 if m < 1 or m > 12 or y < 2000 or y > 2100: raise ValueError("Mês ou ano inválido.")
-                data = self._indicator_chart_data(mode.text, machine.text, m, y,
-                                                  start.text.strip(), end.text.strip(), metric.text)
+                data = self._indicator_chart_data(mode.text, machine.text, m, y, start.text.strip(), end.text.strip(), metric.text)
             except ValueError as exc:
                 self._message(str(exc) or "Confira os filtros informados.")
                 return
+            data.sort(key=lambda item: float(item.get("value") or 0), reverse=True)
+            total = sum(max(0.0, float(item.get("value") or 0)) for item in data)
+            accumulated = 0.0
+            for item in data:
+                value = max(0.0, float(item.get("value") or 0))
+                accumulated += value
+                item["percentual"] = value / total * 100.0 if total else 0.0
+                item["acumulado"] = accumulated / total * 100.0 if total else 0.0
             self.chart_data = data
-            chart.update(data, chart_type.text)
-            chart_area.height = dp(260)
+            threshold = 25.0 if metric.text == "MTTR" else 250.0 if metric.text == "MTBF" else None
+            chart.update(data, chart_type.text, threshold)
+            table_area.clear_widgets()
+            for header_text in ("Máquina / período", "Valor", "%", "Acumulado"):
+                table_area.add_widget(Label(text="[b]%s[/b]" % header_text, markup=True, color=TEXT, font_size="11sp", size_hint_y=None, height=dp(32), halign="center", valign="middle"))
+            for item in data:
+                unit = "min" if metric.text == "MTTR" else "h" if metric.text == "MTBF" else ""
+                cells = (str(item["label"]), "%.1f %s" % (float(item.get("value") or 0), unit), "%.1f%%" % item["percentual"], "%.1f%%" % item["acumulado"])
+                for cell_text in cells:
+                    table_area.add_widget(Label(text=cell_text, color=TEXT, font_size="11sp", size_hint_y=None, height=dp(32), halign="center", valign="middle"))
             if not data:
-                legend.text = "Não há ocorrências acima de 25 minutos para os filtros selecionados."
+                legend.text = "Não há dados para os filtros selecionados."
+            elif threshold is not None:
+                above = sum(1 for item in data if float(item.get("value") or 0) > threshold)
+                limit_text = "25 minutos" if metric.text == "MTTR" else "250 horas"
+                legend.text = "Linha vermelha: limite de %s | %d máquina(s) acima | Linha azul: acumulado Pareto / referência 80%%" % (limit_text, above)
             else:
-                unit = "min" if metric.text == "MTTR" else "h" if metric.text == "MTBF" else "ocorrências"
-                legend.text = " | ".join("%s: %.1f %s" % (item["label"], item["value"], unit) for item in data)
-        def export_chart(*_):
+                legend.text = "Linha azul: percentual acumulado Pareto | Referência: 80%%"
+                def export_chart(*_):
             if not self.chart_data:
                 self._message("Atualize o gráfico antes de exportar o relatório.")
                 return
@@ -872,9 +892,13 @@ class MinhasPendenciasApp(App):
             lines = [title.text.strip() or "Indicadores de manutenção",
                      "Indicador: " + metric.text, "Visualização: " + chart_type.text,
                      "Filtro: " + mode.text, "Gerado em: " + datetime.now().strftime("%d/%m/%Y %H:%M"), ""]
+            if metric.text == "MTTR": lines.append("Linha de limite MTTR: 25 minutos")
+            elif metric.text == "MTBF": lines.append("Linha de limite MTBF: 250 horas")
+            lines.append("Máquina/período | Valor | Percentual | Acumulado | MTTR | MTBF | Ocorrências")
             for item in self.chart_data:
-                lines.append("%s | MTTR: %s | MTBF: %s | Ocorrências: %s" %
-                             (item["label"], "-" if item["mttr"] is None else "%.1f min" % item["mttr"],
+                lines.append("%s | %.1f | %.1f%% | %.1f%% | %s | %s | %s" %
+                             (item["label"], float(item.get("value") or 0), item.get("percentual", 0), item.get("acumulado", 0),
+                              "-" if item["mttr"] is None else "%.1f min" % item["mttr"],
                               "-" if item["mtbf"] is None else "%.2f h" % item["mtbf"], item["count"]))
             self._write_simple_pdf(path, lines)
             self._publish_report_to_downloads(path, filename, "application/pdf")
@@ -886,6 +910,8 @@ class MinhasPendenciasApp(App):
         panel.add_widget(metric); panel.add_widget(chart_type); panel.add_widget(title)
         panel.add_widget(self._button("ATUALIZAR GRÁFICO", refresh, GREEN, dp(48)))
         panel.add_widget(chart_area)
+        panel.add_widget(self._label("DADOS DO GRÁFICO", dp(32), RED, "14sp", True))
+        panel.add_widget(table_area)
         panel.add_widget(self._button("EXPORTAR RELATÓRIO PDF", export_chart, DARK_RED, dp(48)))
         panel.add_widget(self._button("VOLTAR AOS INDICADORES", lambda *_: self.show_indicators(), MUTED, dp(44)))
         scroll.add_widget(panel)
